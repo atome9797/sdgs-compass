@@ -1764,7 +1764,8 @@ erDiagram
 sdgs-compass/
 ├─ apps/
 │  ├─ web/               Next.js 16 (App Router, 클라이언트 렌더링) — 정적 내보내기로 GitHub Pages 배포
-│  └─ mobile/            Expo SDK 58 · React Native 0.88 · expo-router — 모바일 앱(Android APK 를 빌드해요)
+│  ├─ mobile/            Expo SDK 58 · React Native 0.88 · expo-router — 모바일 앱(Android APK 를 빌드해요)
+│  └─ api/               (준비 중) 운영 서버의 첫 조각: Hono + PostgreSQL 읽기 전용 API — 화면에는 아직 연결하지 않았어요
 ├─ packages/
 │  ├─ core/              순수 TypeScript (UI 없음): 도메인 타입 · reducer · 화면 모델(selectors) ·
 │  │                     Impact/수수료(상금·연구 의뢰비 10%)/인증 점수/증명서 해시/QR/게시글/상금/연구 의뢰/기업 네트워크(신뢰·평가) 규칙 · 문구(ja·ko) · 디자인 토큰
@@ -1777,6 +1778,7 @@ sdgs-compass/
 ├─ docs/
 │  ├─ admin.md           운영자 화면(이용·SNS 지표 · 수지·자금 시뮬레이션) 설계: 입력 · 계산식 · JSON 스키마 · 가정과 한계
 │  ├─ fees.md            수수료(상금·연구 의뢰비의 10%, 최저 ¥6,000) · 직접 지급 · 인턴 무료 · 남은 일(DB) · 전문가 질문 (2026-11-08)
+│  ├─ production.md      운영 서버: 지금 들어 있는 것 · 주소 · 지키는 원칙 · 남은 단계 · 정해야 할 것 (2026-11-28)
 │  ├─ network.md         기업 네트워크: 신뢰 기업의 조건 · 업무 의뢰(지명 · 공개 모집) · 상호 평가 · 남은 일 · 전문가 질문 (2026-11-08)
 │  ├─ research.md        연구 의뢰(대학원생 연구자 역할): 흐름 · 상태 · 화면 · 설문으로 정할 것 · 전문가 질문
 │  ├─ rewards.md         (이전 설계) リワード残高(기업 상금 · 운영 환원 · 출금): 구조 · 규칙 · 법적 근거와 출처 — DB 의 #25 표가 따르는 설계
@@ -1796,7 +1798,7 @@ sdgs-compass/
    └─ scripts/           run-step.sh (실패 원인을 GitHub 주석으로 남기는 도우미) · release-from-milestone.sh (마일스톤 → 태그·Release)
 ```
 
-**한 방향으로만 의존해요**: `apps/*` → `packages/data` → `packages/core`. 화면은 얇게 두고(`selectXxx(상태, 언어)` → 그리기, `dispatch(액션)`), 규칙·문구·계산은 모두 `packages/core` 에만 있어요.
+**한 방향으로만 의존해요**: `apps/*` → `packages/data` → `packages/core` (`apps/api` 는 `packages/core` 의 타입만 써요). 화면은 얇게 두고(`selectXxx(상태, 언어)` → 그리기, `dispatch(액션)`), 규칙·문구·계산은 모두 `packages/core` 에만 있어요.
 그래서 웹과 앱이 같은 결과를 내고, 규칙 시험(`*.test.ts`)은 화면 없이 돌아요.
 
 ## 실행하기
@@ -1805,7 +1807,7 @@ sdgs-compass/
 
 - Node.js **22.13 이상** (CI 는 `.nvmrc` 의 24), npm 10.9 이상
 - 앱을 폰에서 직접 열려면 Releases 의 APK(Android) 또는 Expo SDK 58 을 지원하는 Expo Go
-- DB 시험을 돌릴 때만: PostgreSQL 16 (`psql`, `createdb`, `dropdb`)
+- DB 시험을 돌리거나 API 를 띄울 때만: PostgreSQL 16 (`psql`, `createdb`, `dropdb`)
 
 ### 웹
 
@@ -1840,12 +1842,23 @@ npm run db:generate                                    # 앱 규칙을 바꿨다
 PGDATABASE=sdgs_compass npm run erd                    # 스키마를 바꿨다면 README 의 ERD 다시 만들기
 ```
 
+### API (운영 서버, 준비 중)
+
+```bash
+cp apps/api/.env.example apps/api/.env      # DATABASE_URL 을 내 DB 에 맞게 고쳐요 (.env 는 커밋하지 않아요)
+npm run api                                 # http://127.0.0.1:8787  (/healthz · /readyz · /v1/challenges)
+npm test -w @sdgs-compass/api               # 단위 시험. API_TEST_DATABASE_URL 을 주면 DB 시험도 돌아요
+```
+
+공개된 과제를 읽기만 하는 작은 서버예요. 아직 배포하지 않았고 화면은 여전히 샘플 데이터를 써요. 자세한 내용은 [docs/production.md](docs/production.md).
+
 ### 스크립트
 
 | 명령 | 하는 일 |
 | --- | --- |
 | `npm run dev` · `npm run build` | 웹 개발 서버 · 빌드 |
 | `npm run mobile` | Expo 개발 서버 |
+| `npm run api` | (준비 중) 운영 서버 API 개발 서버 — `apps/api/.env` 필요 |
 | `npm run check` | react 한 벌 · lint · 테스트 · 빌드 · 타입 검사 (웹 + 공용 패키지) |
 | `npm run lint` · `npm test` · `npm run typecheck` | 전체 워크스페이스 |
 | `npm run db:test` | DB 시험 7개 파일 (`PG*` 환경 변수 필요) |
@@ -1920,7 +1933,7 @@ PGDATABASE=sdgs_compass npm run erd                    # 스키마를 바꿨다�
 
 ## 데모의 한계와 알려진 점
 
-- **서버·DB 연결 없음**: 화면의 데이터는 샘플(가상)이고 웹은 `localStorage`, 앱은 `AsyncStorage` 에 저장돼요. DB 스키마는 설계·검증용이에요.
+- **서버·DB 연결 없음**: 화면의 데이터는 샘플(가상)이고 웹은 `localStorage`, 앱은 `AsyncStorage` 에 저장돼요. DB 스키마는 설계·검증용이에요. 운영 서버는 첫 조각(`apps/api`, 읽기 전용)만 있고 배포하지 않았어요 → [docs/production.md](docs/production.md).
 - **없는 것**: 소셜/이메일 로그인과 본인 확인, 결제·실제 송금·청구(수수료는 계산과 기록만), 푸시/카카오/SMS 알림, 관리자(승인·신고) 화면, 1:1 대화·면접 일정 화면, Q&A 게시판.
 - **운영자 화면은 로그인 없는 웹 데모예요.** 이용 현황은 앱의 데모 데이터를 세고, SNS 지표는 사람이 옮겨 적은 숫자(외부 SNS 의 API 연동 없음)이며, 수지·자금은 입력한 가정을 계산하는 시산이에요(세금·감가상각·운전자본 증감·이자·계절성 제외, 예측·투자 판단이 아님). 학생 환원은 "운전자금 N개월분을 남기고 그 기 경상이익의 나머지"라는 규칙만 계산하고, 세금 · 실제 배분 기준 · 지급 방법은 별도예요. 입력은 이 브라우저(`localStorage`)에만 저장되고, 실서비스의 로그인·관리자 권한·DB 집계는 아직 없어요 → [docs/admin.md](docs/admin.md).
 - **SNS 피드는 앱 안의 게시판이에요.** 실제 X·Instagram·Facebook 계정으로 올리는 기능, 이미지·영상 업로드, 댓글·팔로우·알림, 관리자 검수·신고 화면은 없어요. 공식 SNS 게시 신청은 X·Instagram·Facebook 중 하나이고(YouTube 는 영상 채널이라 신청 대상이 아니에요) '예정'(기업이 고른 날짜)까지만 하고 실제 게시와 게시료 정산은 하지 않아요. 운영자가 "게시 완료 + 게시글 주소"로 바꾸는 화면은 서버 버전에서 만들어요(데모에는 샘플 글 하나만 게시 완료로 들어 있어요). 글은 쓴 언어 그대로 보여요(자동 번역 없음).

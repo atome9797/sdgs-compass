@@ -1,0 +1,133 @@
+# 운영 서버 — 데모에서 실제 서비스로 (첫 조각, 2026-11-28)
+
+> 이 문서는 설계 메모와 지금 들어 있는 코드의 설명이에요. **법률 자문이 아니고**, 개인정보·약관에 관한 부분은 실제 운영 전에 전문가의 확인을 받을 예정이에요(아래 [전문가에게 확인할 것](#전문가에게-확인할-것)).
+> 서버는 **아직 어디에도 배포하지 않았어요.** 비밀값과 실제 데이터는 저장소에 없고, 시험에 쓰는 사람·기업·과제는 모두 가상이에요.
+
+## 한 줄 요약
+
+데모 앱은 서버 없이 샘플 데이터로 움직여요. 다른 회사에 서비스를 소개하려면 **실제 계정과 실제 과제가 여러 기기에서 같은 데이터로 보여야** 해서, 운영 서버를 `feat/production-server` 브랜치에서 만들기 시작했어요.
+첫 조각은 **읽기만 하는 작은 API**(`apps/api`)예요. PostgreSQL(`db/schema.sql`)에서 공개된 과제를 읽어서, 화면이 지금 쓰는 것과 **같은 모양**(`packages/core` 의 `Challenge`)으로 돌려줘요.
+
+## 지금 들어 있는 것
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `apps/api/src/config.ts` | 환경 변수 읽기와 확인. 값이 틀리면 서버를 띄우기 전에 멈추고, 오류 문장에 접속 주소를 싣지 않아요 |
+| `apps/api/src/challenges.ts` | DB 의 한 줄 → 앱의 `Challenge` 모양 (순수 함수). `packages/core` 의 타입이 바뀌면 컴파일이 안 돼요 |
+| `apps/api/src/repo.ts` | 데이터를 읽는 창구(`ApiRepo`)와 시험용 메모리 구현 |
+| `apps/api/src/pgRepo.ts` | PostgreSQL 질의. 값은 모두 자리표(`$1`)로 넘겨요 |
+| `apps/api/src/app.ts` | HTTP 층(Hono): 요청 확인, JSON 응답, CORS, 오류 처리, 기록 |
+| `apps/api/src/server.ts` | 서버 띄우기: 읽기 전용 DB 연결, 끝낼 때 정리 |
+| `apps/api/.env.example` | 환경 변수 예시 (값을 채운 `.env` 는 커밋하지 않아요) |
+
+### 주소
+
+| 주소 | 하는 일 | 응답 |
+| --- | --- | --- |
+| `GET /healthz` | 프로세스가 살아 있는지 (DB 를 보지 않아요) | `200 {"status":"ok"}` |
+| `GET /readyz` | DB 에 닿는지 | `200 {"status":"ok"}` · `503 {"status":"unavailable"}` |
+| `GET /v1/challenges?limit=20&offset=0` | 공개된 과제 목록 (모집 중 → 심사 중 → 종료, 마감이 가까운 순) | `200 {"items":[Challenge…],"limit":20,"offset":0,"hasMore":false}` |
+| `GET /v1/challenges/:id` | 공개된 과제 하나 | `200 Challenge` · `404` · `400`(UUID 가 아닐 때) |
+
+- `limit` 은 1~50, `offset` 은 0~10000 이에요. 벗어나면 `400` 이에요.
+- 오류는 `{"error":{"code":"…","message":"…"}}` 모양이에요. `code` 는 `invalid_request` · `not_found` · `unavailable` · `internal` 이에요.
+- **공개 조건**: 과제가 `open` · `judging` · `closed` 상태이고, 낸 기업이 승인(`approved`)된 기업일 때만 나가요. 초안 · 승인 대기 · 가림 처리된 과제는 나가지 않아요.
+- 글(제목 · 요약 등)은 쓴 언어 그대로 나가고, `content_translations` 에 반대 언어가 있으면 `{"ja":"…","ko":"…"}` 한 쌍으로 나가요.
+- 날짜(`opensOn` · `closesOn`)는 일본 시간(JST) 기준의 `YYYY-MM-DD` 예요.
+- DB 에 아직 열이 없는 값(`rewardItem` · `prizeItem` · `foe`)은 나가지 않아요. 화면에서는 선택 항목이에요.
+
+## 구조
+
+```mermaid
+flowchart LR
+  web["웹 (apps/web)"] --> api["API (apps/api)"]
+  mobile["앱 (apps/mobile)"] --> api
+  api --> db[("PostgreSQL<br/>db/schema.sql")]
+  core["packages/core<br/>도메인 타입 · 규칙"] -.같은 모양.-> web
+  core -.같은 모양.-> mobile
+  core -.타입만.-> api
+```
+
+- 화면은 아직 API 에 연결하지 않았어요. 지금은 `packages/data` 의 샘플을 그대로 써요.
+- 서버는 `packages/core` 에서 **타입만** 가져와요. 화면용 문구·그림 코드를 서버에 함께 싣지 않으려는 거예요.
+- 스키마(`db/schema.sql`)는 이번에 바꾸지 않았어요.
+
+## 지키는 원칙
+
+- **비밀값은 저장소에 넣지 않아요.** 접속 주소는 실행 환경에서만 주고(`DATABASE_URL`), `.gitignore` 가 `.env` 를 막아요.
+- **읽기 전용으로 두 번 막아요.** 서버는 DB 연결을 읽기 전용(`default_transaction_read_only=on`)으로 열고, DB 사용자도 읽기 권한만 주는 걸 권해요.
+- **값은 자리표로만 넘겨요.** SQL 문장에 값을 이어 붙이지 않아요.
+- **허용한 주소의 브라우저만 읽을 수 있어요.** `CORS_ORIGINS` 에 적은 주소에만 CORS 머리말을 붙이고, `*` 는 받지 않아요. 운영에서는 https 주소만 받아요.
+- **오류 응답에 내부 사정을 싣지 않아요.** 자세한 내용은 서버 기록에만 남겨요.
+- **기록에는 방법 · 경로 · 상태 · 걸린 시간만 남겨요.** 주소의 `?` 뒤와 IP 는 남기지 않아요.
+- **서버는 돈을 맡지 않아요.** 상금은 기업이 학생에게 직접 지급한다는 지금의 전제([fees.md](fees.md))를 그대로 지켜요. `リワード残高`(#25)의 표는 쓰지 않아요.
+
+읽기 전용 DB 사용자를 만드는 예예요(비밀번호는 예시이고, 실제 값은 저장소에 적지 않아요).
+
+```sql
+CREATE ROLE sdgs_api LOGIN PASSWORD '여기에_긴_비밀번호';
+GRANT CONNECT ON DATABASE sdgs_compass TO sdgs_api;
+GRANT USAGE ON SCHEMA public TO sdgs_api;
+GRANT SELECT ON challenges, companies, challenge_sdgs, challenge_skills,
+                challenge_deliverables, challenge_rewards, proposals, content_translations TO sdgs_api;
+```
+
+## 내 컴퓨터에서 실행
+
+PostgreSQL 16 이 필요해요.
+
+```bash
+npm install
+createdb sdgs_compass
+psql -d sdgs_compass -v ON_ERROR_STOP=1 -f db/schema.sql -f db/seed.sql
+
+cp apps/api/.env.example apps/api/.env      # DATABASE_URL 을 내 DB 에 맞게 고쳐요
+npm run api                                 # http://127.0.0.1:8787
+curl http://127.0.0.1:8787/readyz
+curl "http://127.0.0.1:8787/v1/challenges?limit=5"
+```
+
+`db/seed.sql` 은 참조 데이터(SDGs · 스킬 등)만 넣어요. 과제는 들어 있지 않아서 처음에는 목록이 비어 있어요.
+
+## 시험
+
+```bash
+npm test -w @sdgs-compass/api               # 단위 시험 (DB 없이 돌아요)
+
+# DB 까지 시험할 때: 스키마와 시드를 올린 빈 DB 의 주소를 줘요
+API_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_api_test \
+  npm test -w @sdgs-compass/api
+```
+
+- 단위 시험은 설정 · 모양 바꾸기 · HTTP 층을 메모리 구현으로 확인해요.
+- DB 시험(`pgRepo.int.test.ts`)은 진짜 PostgreSQL 에 가상의 기업과 과제를 넣고 읽어 봐요. 모두 트랜잭션 안에서 하고 `ROLLBACK` 해서 DB 에 남지 않아요. `API_TEST_DATABASE_URL` 이 없으면 건너뛰어요.
+
+## 남은 단계 (v1.0 첫 공개 출시)
+
+1. **읽기 넓히기**: 기업, 과제의 Q&A, 팀 모집 글.
+2. **화면 연결**: `packages/data` 에 서버에서 읽는 어댑터를 추가하고, 데모(샘플) 모드는 그대로 남겨요.
+3. **로그인과 본인 확인**: 이메일 · 소셜 로그인(`users` · `oauth_accounts`).
+4. **쓰기**: 과제 출제와 관리자 승인, 응모(파일 저장 포함), 심사와 수상.
+5. **운영**: 배포, 백업과 복구 연습, 모니터링, 요청 수 제한, 관리자 화면.
+6. **스토어 등록**: Google Play.
+
+쓰기 기능을 넣을 때는 쓰기용 DB 연결과 권한을 읽기용과 따로 둬요.
+
+## 정해야 할 것
+
+| 주제 | 지금 | 정할 내용 |
+| --- | --- | --- |
+| 서버 프레임워크 | Hono + `pg` 로 얇게 시작했어요 | 스키마 주석에 적었던 NestJS · FastAPI 안과 달라요. 이대로 갈지 정해요 (지금은 파일 6개라 바꾸기 쉬워요) |
+| 호스팅 | 정하지 않았어요 | API 와 관리형 PostgreSQL 을 어디에 둘지. 일본 리전, 백업, 요금은 정할 때 공식 안내를 확인해요 |
+| 서버 코드의 공개 범위 | 이 공개 저장소에 있어요 | 그대로 공개로 둘지, 서버만 비공개 저장소로 나눌지 |
+| 로그인 방식 | 없어요 | 이메일 링크 · 소셜(스키마의 `oauth_provider` 는 google · kakao · apple) 중 무엇부터 할지 |
+| 실행 방식 | `tsx` 로 TypeScript 를 바로 실행해요 | 호스팅을 정할 때 번들 · 컨테이너 방식을 정해요 |
+| 도메인 · 메일 | 없어요 | 서비스 주소와, 인증 메일을 보낼 주소 |
+
+## 전문가에게 확인할 것
+
+- 個人情報保護法: 모으는 항목, 이용 목적, 보관 기간, 호스팅 지역(국외 이전)에 따른 고지.
+- 利用規約 · プライバシーポリシー 의 내용과 동의를 받는 방법.
+- 18세 미만 이용자를 어떻게 다룰지.
+- 수수료를 받기 시작할 때 特定商取引法 에 따른 표시가 필요한지.
+- 돈의 흐름과 職業紹介 에 관한 전제는 [fees.md](fees.md) 의 질문 목록을 그대로 이어 가요.

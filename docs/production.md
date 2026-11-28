@@ -101,6 +101,7 @@ API_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_a
 
 - 단위 시험은 설정 · 모양 바꾸기 · HTTP 층을 메모리 구현으로 확인해요.
 - DB 시험(`pgRepo.int.test.ts`)은 진짜 PostgreSQL 에 가상의 기업과 과제를 넣고 읽어 봐요. 모두 트랜잭션 안에서 하고 `ROLLBACK` 해서 DB 에 남지 않아요. `API_TEST_DATABASE_URL` 이 없으면 건너뛰어요.
+- CI 의 `api` 작업(`.github/workflows/ci.yml`)이 타입 검사와 두 시험을 모두 돌려요. CI 에서는 DB 시험이 건너뛰어지면 실패해요(`API_TEST_REQUIRE_DB=1`).
 
 ## 남은 단계 (v1.0 첫 공개 출시)
 

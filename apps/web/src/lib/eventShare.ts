@@ -11,7 +11,7 @@ export const EVENT_OG_IMAGE_URL = new URL(`../event/${EVENT_OG_IMAGE_FILE}`, KIK
 
 const SHARE_TITLE = "ひとことクエスト #01｜ひとことで企画書をつくって、景品をゲット！";
 const SHARE_DESCRIPTION =
-  "身のまわりのプラスチックごみを1つ減らすアイデアを、ひとこと書くだけ。AIが企画書にします。入賞8名に、海に流れ着いたプラごみから生まれた buøy のペンスタンド・キーホルダー。12/3（木）23:59まで。";
+  "身のまわりのプラスチックごみを1つ減らすアイデアを、ひとこと書くだけ。AIが企画書にします。入賞8名に、海に流れ着いたプラごみから生まれた buøy（ブイ）のペンスタンド・キーホルダー。12/3（木）23:59まで。";
 
 export function eventShareMetadata(): Metadata {
   return {

@@ -46,14 +46,16 @@ export const event = {
 
   "event.prizeTitle": { ja: "景品", ko: "경품" },
   "event.prize.excellent": { ja: "優秀賞 3名", ko: "우수상 3명" },
-  "event.prize.excellentValue": { ja: "buøy（ブイ）のペンスタンド", ko: "buøy(부이)의 펜 스탠드" },
-  "event.prize.penStand": { ja: "ペンスタンド（色は黒・白・青のどれか1つ）", ko: "펜 스탠드 (색은 검정 · 흰색 · 파랑 중 하나)" },
+  "event.prize.excellentValue": { ja: "buøy（ブイ）のペンスタンド。3名に1つずつ（黒・白・青）", ko: "buøy(부이)의 펜 스탠드. 3명에게 하나씩 (검정 · 흰색 · 파랑)" },
+  "event.prize.penBlack": { ja: "ペンスタンド（黒）", ko: "펜 스탠드 (검정)" },
+  "event.prize.penWhite": { ja: "ペンスタンド（白）", ko: "펜 스탠드 (흰색)" },
+  "event.prize.penBlue": { ja: "ペンスタンド（青）", ko: "펜 스탠드 (파랑)" },
   "event.prize.encouragement": { ja: "奨励賞 5名", ko: "장려상 5명" },
-  "event.prize.encouragementValue": { ja: "buøy（ブイ）のキーホルダー", ko: "buøy(부이)의 키홀더" },
-  "event.prize.keyholder": { ja: "Ocean star キーホルダー（青）", ko: "Ocean star 키홀더 (파랑)" },
+  "event.prize.encouragementValue": { ja: "buøy（ブイ）のキーホルダー。5名に1つずつ", ko: "buøy(부이)의 키홀더. 5명에게 하나씩" },
+  "event.prize.keyholder": { ja: "Ocean Star キーホルダー（青）", ko: "Ocean Star 키홀더 (파랑)" },
   "event.prizeAbout": {
-    ja: "buøy（ブイ）は、日本の海岸に流れ着いたプラスチックごみからつくられるブランドです。色をつけずにつくるので、模様はひとつずつ違います。",
-    ko: "buøy(부이)는 일본 해안에 밀려온 플라스틱 쓰레기로 만드는 브랜드예요. 색을 입히지 않고 만들어서, 무늬가 하나하나 달라요.",
+    ja: "buøy（ブイ）は、日本の海岸に流れ着いたプラスチックごみからつくられるブランドです。色をつけずにつくるので、模様はひとつずつ違います（写真：buøy）。",
+    ko: "buøy(부이)는 일본 해안에 밀려온 플라스틱 쓰레기로 만드는 브랜드예요. 색을 입히지 않고 만들어서, 무늬가 하나하나 달라요 (사진: buøy).",
   },
   "event.prizeNote": { ja: "賞品は、在庫などの事情により、同じくらいの品に変えることがあります。", ko: "경품은 재고 등의 사정으로 비슷한 물건으로 바뀔 수 있어요." },
 

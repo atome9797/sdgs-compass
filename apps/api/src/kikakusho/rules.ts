@@ -36,6 +36,11 @@ export const NEEDS_CHECK_MARK = "〔要確認〕";
 export const AI_NOTE = "この企画書は、応募者のひとことをもとに、運営がAIを使って整えました。";
 /** 보탠 문장이 있을 때만 넣는 안내 */
 export const AI_ADDED_NOTE = "※「（AIが足した案）」が付いた文は、AIが足した案です。ちがうと思ったら、自由に直してください。";
+/** 앱 · 웹의 버튼으로 본인이 만든 기획서의 마지막 한 줄 (운영팀이 만든 것과 구별해요) */
+export const SELF_AI_NOTE = "この企画書は、ひとことをもとにAIが整えた下書きです。";
+
+/** 퀘스트 #01 의 테마. 공개 주소는 이 테마만 써요 (KIKAKUSHO_PUBLIC_THEME 로 바꿀 수 있어요) */
+export const DEFAULT_THEME = "身のまわりのプラスチックごみを、1つ減らすアイデア";
 
 /** 한마디는 1~2문장이에요. 너무 긴 글은 받지 않아요 */
 export const MAX_HITOKOTO_LENGTH = 300;

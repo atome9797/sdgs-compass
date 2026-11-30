@@ -4,3 +4,11 @@
 export function isHttpUrl(text: string): boolean {
   return /^https?:\/\/\S+$/i.test(text.trim());
 }
+
+/**
+ * 「ひとことを企画書に」(AI · 試験版)의 웹 화면 주소. 앱 안에서 하지 않고 브라우저로 열어요 (Google 로그인이 웹에 있어요).
+ * 빌드할 때 EXPO_PUBLIC_KIKAKUSHO_URL 로 바꿀 수 있어요 (http(s) 가 아니면 기본 주소).
+ */
+export function kikakushoWebUrl(raw: string | undefined, fallback: string): string {
+  return raw !== undefined && isHttpUrl(raw) ? raw.trim() : fallback;
+}

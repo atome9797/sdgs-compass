@@ -15,7 +15,7 @@ export interface NavItem {
 }
 
 export const B2C_TABS: readonly NavItem[] = [
-  { id: "home", path: ROUTES.home, icon: "🏠", labelKey: "nav.home", match: [ROUTES.home, ROUTES.challenge, ROUTES.submit] },
+  { id: "home", path: ROUTES.home, icon: "🏠", labelKey: "nav.home", match: [ROUTES.home, ROUTES.challenge, ROUTES.submit, ROUTES.kikakusho] },
   { id: "feed", path: ROUTES.feed, icon: "💬", labelKey: "nav.feed", match: [ROUTES.feed, ROUTES.feedNew] },
   { id: "search", path: ROUTES.search, icon: "🔎", labelKey: "nav.search", match: [ROUTES.search] },
   { id: "impact", path: ROUTES.impact, icon: "📊", labelKey: "nav.impact", match: [ROUTES.impact, ROUTES.impactSummary, ROUTES.wallet, ROUTES.certificate, ROUTES.share] },

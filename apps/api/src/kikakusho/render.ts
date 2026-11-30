@@ -35,15 +35,15 @@ function hasAdded(kikakusho: Kikakusho): boolean {
   return FIELD_KEYS.some((key) => kikakusho.fields[key].added.trim() !== "");
 }
 
-/** 대상(ok)일 때만 기획서를 만들어요. 아니면 null */
-export function renderPlainText(hitokoto: string, kikakusho: Kikakusho): string | null {
+/** 대상(ok)일 때만 기획서를 만들어요. 아니면 null. note = 마지막 한 줄 (운영팀이 만들면 AI_NOTE, 본인이 버튼으로 만들면 SELF_AI_NOTE) */
+export function renderPlainText(hitokoto: string, kikakusho: Kikakusho, note: string = AI_NOTE): string | null {
   if (kikakusho.eligibility !== "ok") return null;
   const lines = [`【ひとこと】${hitokoto.trim()}`, ""];
   for (const key of FIELD_KEYS) {
     lines.push(FIELD_LABELS[key], fieldText(kikakusho.fields[key]), "");
   }
   if (hasAdded(kikakusho)) lines.push(AI_ADDED_NOTE);
-  lines.push(AI_NOTE);
+  lines.push(note);
   return lines.join("\n");
 }
 

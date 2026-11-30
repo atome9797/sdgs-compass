@@ -100,6 +100,7 @@ export function EventScreen() {
               </ul>
             </div>
           ))}
+          <p className="event-text">{t("event.prizeAbout")}</p>
           <p className="small muted">{t("event.prizeNote")}</p>
         </div>
       </Section>

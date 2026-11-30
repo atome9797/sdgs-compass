@@ -22,7 +22,7 @@ test("접수 중: 「イベント開催！」 · 경품 · 기간 · 남은 날,
   expect(screen.getByText("イベント開催中")).toBeTruthy();
   expect(screen.getByText("イベント開催！")).toBeTruthy();
   expect(screen.getByText("ひとことで企画書をつくって、景品をゲットしよう！")).toBeTruthy();
-  expect(screen.getByText(/入賞8名に、SDGsアイテムをプレゼント/)).toBeTruthy();
+  expect(screen.getByText(/入賞8名に、海のプラごみから生まれたアイテムをプレゼント/)).toBeTruthy();
   expect(screen.getByText("しめきりまで あと3日")).toBeTruthy();
 
   const banner = screen.getByTestId("banner");

@@ -8,7 +8,7 @@ import { Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Role } from "@sdgs-compass/core/domain";
 import { detectLocale, LOCALE_NAMES, LOCALES, pick, type Locale } from "@sdgs-compass/core/i18n";
 import { LANGUAGE_PICKER, makeT, translate } from "@sdgs-compass/core/messages";
-import { buildHref, guardRedirect, isAdminPath, ROUTES } from "@/lib/routes";
+import { buildHref, guardRedirect, isAdminPath, isEventEntryPath, ROUTES } from "@/lib/routes";
 import { useBoot } from "@/lib/session";
 import { GameTitle } from "./GameTitle";
 import { Splash } from "./Splash";
@@ -135,7 +135,7 @@ function RoleGate({ locale }: { locale: Locale }) {
 
 /** 게이트를 지난 뒤에는 역할에 맞지 않는 주소(학생이 /b2b/ 로 등)를 알맞은 홈으로 돌려보내요 */
 export function Gate({ children }: { children: ReactNode }) {
-  const { app } = useBoot();
+  const { app, dispatch } = useBoot();
   const pathname = usePathname();
   const router = useRouter();
   // usePathname() 은 basePath 가 빠진 값이에요
@@ -144,10 +144,19 @@ export function Gate({ children }: { children: ReactNode }) {
     if (redirect) router.replace(redirect);
   }, [redirect, router]);
 
+  // SNS 의 이벤트 링크로 처음 온 사람은 언어 · 역할 고르기를 건너뛰어요: 브라우저 언어 · 학생(勇者)으로 시작 (나중에 설정에서 바꿔요)
+  const eventEntry = isEventEntryPath(pathname);
+  const autoLocale = Boolean(app && eventEntry && app.locale === null);
+  const autoRole = Boolean(app && eventEntry && app.locale !== null && app.role === null);
+  useEffect(() => {
+    if (autoLocale) dispatch({ type: "setLocale", locale: detectLocale(navigator.languages) });
+    else if (autoRole) dispatch({ type: "setRole", role: "b2c" });
+  }, [autoLocale, autoRole, dispatch]);
+
   if (!app) return <Splash />;
-  if (app.locale === null) return <LanguageGate />;
+  if (app.locale === null) return autoLocale ? <Splash /> : <LanguageGate />;
   // 운영자 화면(/admin/*)은 역할을 안 골라도 열려요 — 운영자는 학생도 기업도 아니에요. (언어 선택은 거쳐요: 화면이 일본어·한국어 두 가지라서)
-  if (app.role === null && !isAdminPath(pathname)) return <RoleGate locale={app.locale} />;
+  if (app.role === null && !isAdminPath(pathname)) return autoRole ? <Splash /> : <RoleGate locale={app.locale} />;
   if (redirect) return <Splash />;
   return <Suspense fallback={<Splash />}>{children}</Suspense>;
 }

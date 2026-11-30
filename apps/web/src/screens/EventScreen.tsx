@@ -9,6 +9,7 @@ import { pick } from "@sdgs-compass/core/i18n";
 import { KIKAKUSHO_FALLBACK_THEME } from "@sdgs-compass/core/kikakusho";
 import { daysLeft, EVENT_BADGE_KEYS, EVENT_LOGOS, eventPhase, PRIZE_TIERS } from "@sdgs-compass/core/questEvent";
 import { BrandLogo } from "@/components/BrandLogo";
+import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
 import { beachPhotoStyle, PrizeThumb } from "@/components/Ocean";
 import { ButtonLink, ScreenHead, Section } from "@/components/ui";
 import { eventAssetSrc } from "@/lib/questEventAssets";
@@ -51,6 +52,9 @@ export function EventScreen() {
           {days !== null ? <span className="beach-days">{days === 0 ? t("event.lastDay") : t("event.daysLeft", { days })}</span> : null}
         </div>
       </section>
+
+      {/* SNS 앱 안의 브라우저(LINE · Instagram …)로 열었으면: 여기서는 Google 로그인이 막혀요 → Safari · Chrome 으로 */}
+      {closed ? null : <InAppBrowserNotice t={t} />}
 
       <Section title={`🌊 ${t("event.aboutTitle")}`}>
         <div className="card card--pad stack">

@@ -3,7 +3,7 @@ import { MESSAGES } from "@sdgs-compass/core/messages";
 import { activeTabId, ADMIN_TABS, B2B_TABS, B2C_TABS, LAB_TABS, tabsFor } from "./nav";
 import { ALL_CHALLENGES, APPLICANT_FILTERS, KPI_TARGETS, parseApplicantFilter } from "@sdgs-compass/core/selectors";
 import {
-  ADMIN_PATHS, areaOf, applicantsHref, b2bResearchHref, companyKikakushoHref, networkCompanyHref, networkHref, networkNewHref, workRequestHref, buildHref, certificateHref, challengeHref, DASHBOARD_ANCHORS, feedHref, guardRedirect, homeFor, impactHref, impactSummaryHref, isAdminPath, labHref,
+  ADMIN_PATHS, areaOf, applicantsHref, b2bResearchHref, companyKikakushoHref, networkCompanyHref, networkHref, networkNewHref, workRequestHref, buildHref, certificateHref, challengeHref, DASHBOARD_ANCHORS, feedHref, guardRedirect, homeFor, impactHref, impactSummaryHref, isAdminPath, isEventEntryPath, labHref,
   labRequestHref, normalizeBasePath, normalizePath, parseSdgParam, postNewHref, receiptHref, researchNewHref, ROUTES, searchHref, shareHref, stripBasePath, submitHref, withBase,
 } from "./routes";
 
@@ -395,5 +395,16 @@ describe("탭 정의", () => {
     expect(activeTabId(B2B_TABS, "/b2b/applicants/")).toBe("applicants");
     expect(activeTabId(B2B_TABS, "/b2b/settings/")).toBe("settings");
     expect(activeTabId(B2B_TABS, "/sdgs-compass/b2b/talent/", "/sdgs-compass")).toBe("talent");
+  });
+});
+
+describe("이벤트 입구 (SNS 링크)", () => {
+  it("소개 · 한마디 쓰기는 언어 · 역할 고르기 없이 열려요", () => {
+    expect(isEventEntryPath("/kikakusho")).toBe(true);
+    expect(isEventEntryPath("/kikakusho/")).toBe(true);
+    expect(isEventEntryPath("/kikakusho/write/")).toBe(true);
+    expect(isEventEntryPath("/")).toBe(false);
+    expect(isEventEntryPath("/home/")).toBe(false);
+    expect(isEventEntryPath("/b2b/kikakusho/")).toBe(false);
   });
 });

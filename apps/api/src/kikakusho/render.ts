@@ -1,0 +1,64 @@
+// 기획서를 사람에게 보여 줄 글로 만들어요.
+// - plainText: DM 에 그대로 붙여 넣는 글 (X · Instagram 의 DM 은 표를 그리지 못해요)
+// - markdown: 모집 요강의 견본과 같은 표
+// AI 가 보탠 문장에는 문장마다 「（AIが足した案）」를 붙이고, 마지막에 「AI を使って整えた」 한 줄을 넣어요.
+import type { Kikakusho, KikakushoField } from "./normalize";
+import { AI_ADDED_MARK, AI_ADDED_NOTE, AI_NOTE, FIELD_KEYS, FIELD_LABELS } from "./rules";
+
+/** 문장 끝에 「。」가 없으면 붙여요 */
+function sentence(value: string): string {
+  const text = value.trim();
+  if (text === "") return "";
+  return /[。！？!?」』）)]$/.test(text) ? text : `${text}。`;
+}
+
+/** 「A。B。」 → 「A（AIが足した案）。B（AIが足した案）。」 */
+function markAdded(value: string): string {
+  return value
+    .split(/(?<=[。！？!?])/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .map((part) => {
+      const end = /[。！？!?]$/.exec(part)?.[0] ?? "。";
+      const body = part.replace(/[。！？!?]$/, "");
+      return `${body}${AI_ADDED_MARK}${end}`;
+    })
+    .join("");
+}
+
+/** 한 칸의 글: 한마디에서 읽은 문장 + AI 가 보탠 문장(표시 붙임) */
+export function fieldText(field: KikakushoField): string {
+  return `${sentence(field.text)}${markAdded(field.added)}`;
+}
+
+function hasAdded(kikakusho: Kikakusho): boolean {
+  return FIELD_KEYS.some((key) => kikakusho.fields[key].added.trim() !== "");
+}
+
+/** 대상(ok)일 때만 기획서를 만들어요. 아니면 null */
+export function renderPlainText(hitokoto: string, kikakusho: Kikakusho): string | null {
+  if (kikakusho.eligibility !== "ok") return null;
+  const lines = [`【ひとこと】${hitokoto.trim()}`, ""];
+  for (const key of FIELD_KEYS) {
+    lines.push(FIELD_LABELS[key], fieldText(kikakusho.fields[key]), "");
+  }
+  if (hasAdded(kikakusho)) lines.push(AI_ADDED_NOTE);
+  lines.push(AI_NOTE);
+  return lines.join("\n");
+}
+
+function cell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+export function renderMarkdown(hitokoto: string, kikakusho: Kikakusho): string | null {
+  if (kikakusho.eligibility !== "ok") return null;
+  const rows = [
+    "| 欄 | 内容 |",
+    "| --- | --- |",
+    `| ひとこと | ${cell(hitokoto.trim())} |`,
+    ...FIELD_KEYS.map((key) => `| ${cell(FIELD_LABELS[key])} | ${cell(fieldText(kikakusho.fields[key]))} |`),
+  ];
+  const notes = hasAdded(kikakusho) ? [AI_ADDED_NOTE, AI_NOTE] : [AI_NOTE];
+  return [...rows, "", ...notes].join("\n");
+}

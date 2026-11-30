@@ -142,6 +142,74 @@ jobs:
           NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
         run: bash .github/scripts/run-step.sh "build web (export)" npm run build:export -w @sdgs-compass/web
 
+  # 운영 서버의 첫 조각(apps/api): 타입 검사 → 단위 시험 → 진짜 PostgreSQL 에 스키마를 올려서 읽기 시험.
+  # (lint 는 위 web 작업의 "Lint (core + data)" 가 apps/api/src 까지 같이 봐요 — 루트의 lint:packages)
+  api:
+    name: api · typecheck · test (unit + PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: sdgs_compass_api_test
+      # 이 작업 안에서만 뜨는 시험용 DB 의 주소예요 (비밀값이 아니에요)
+      API_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_api_test
+      # DB 시험이 조용히 건너뛰어지면 실패하게 해요 (apps/api/src/pgRepo.int.test.ts)
+      API_TEST_REQUIRE_DB: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          package-manager-cache: ${{ hashFiles('package-lock.json') != '' }}
+
+      - name: Disable problem matchers
+        run: |
+          echo "::remove-matcher owner=tsc::"
+          echo "::remove-matcher owner=eslint-compact::"
+          echo "::remove-matcher owner=eslint-stylish::"
+
+      - name: Install dependencies
+        id: install
+        run: bash .github/scripts/run-step.sh "npm install" bash -c 'if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi'
+
+      - name: psql client
+        run: |
+          if ! command -v psql >/dev/null || ! command -v createdb >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql --version
+
+      # 새 데이터베이스에 schema.sql + seed.sql 을 올려요 (시험은 트랜잭션 안에서 하고 ROLLBACK 해요).
+      - name: Test database (schema.sql · seed.sql)
+        id: testdb
+        run: bash .github/scripts/run-step.sh "api test db" bash -c 'createdb "$PGDATABASE" && psql -X -q -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f db/schema.sql -f db/seed.sql'
+
+      - name: Typecheck (api)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash .github/scripts/run-step.sh "typecheck api" npm run typecheck -w @sdgs-compass/api
+
+      - name: Tests (api · unit + PostgreSQL)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.testdb.outcome == 'success' }}
+        run: bash .github/scripts/run-step.sh "test api" npm test -w @sdgs-compass/api -- --reporter=default
+
   mobile:
     name: mobile · typecheck · lint · jest · expo checks · export
     runs-on: ubuntu-latest

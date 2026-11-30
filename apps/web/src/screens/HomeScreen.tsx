@@ -1,15 +1,16 @@
 "use client";
 
-// SCR-01 메인 홈: 인사 · 의뢰 창(#37, 기업 NPC 의 부탁) · 검색 · 한마디 → 기획서(AI · 試験版) · 협력 단체 배너(저절로 넘어가는 광고 배너) · SDGs 17 타일(목표별 모집 중 과제 수) · 추천 · 마감 임박 · 참여 실적
+// SCR-01 메인 홈: 인사 · 「ひとことクエスト」 이벤트 바다 배너 · 의뢰 창(#37, 기업 NPC 의 부탁) · 검색 · 협력 단체 배너(저절로 넘어가는 광고 배너) · SDGs 17 타일(목표별 모집 중 과제 수) · 추천 · 마감 임박 · 참여 실적
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { selectHome, type ActivityVM, type PleaVM } from "@sdgs-compass/core/selectors";
 import { ChallengeCard, ChallengeRow } from "@/components/ChallengeCard";
+import { EventBanner } from "@/components/EventBanner";
 import { MapDecor } from "@/components/MapDecor";
 import { PartnerSwiper } from "@/components/PartnerSwiper";
 import { SdgMiniRow, SdgTileGrid } from "@/components/sdg";
-import { Button, ButtonLink, Empty, Section, Tag } from "@/components/ui";
+import { Button, Empty, Section } from "@/components/ui";
 import { buildHref, challengeHref, ROUTES, searchHref } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 
@@ -69,6 +70,9 @@ export function HomeScreen() {
         <p className="muted small">{t("app.tagline")}</p>
       </section>
 
+      {/* 「ひとことクエスト #01」 이벤트 (바다 배너 → 이벤트 소개 → 한마디 작성) — 홈에서 가장 먼저 보이게 */}
+      <EventBanner />
+
       {vm.plea ? <PleaWindow plea={vm.plea} /> : null}
 
       <form className="searchbox" role="search" onSubmit={onSearch}>
@@ -80,13 +84,6 @@ export function HomeScreen() {
           <span aria-hidden="true">🔎</span>
         </Button>
       </form>
-
-      {/* 한마디 → 기획서 (AI · 試験版) */}
-      <Section title={t("kikakusho.homeTitle")} hint={t("kikakusho.homeHint")} action={<Tag tone="info">{t("kikakusho.badge")}</Tag>}>
-        <ButtonLink href={buildHref(ROUTES.kikakusho)} variant="secondary" block>
-          {t("kikakusho.homeOpen")}
-        </ButtonLink>
-      </Section>
 
       {vm.partners.length > 0 ? (
         <Section title={t("home.partnersTitle")} hint={t("home.partnersHint")}>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHART_COLORS, COLORS, coverColors, ESG_COLORS, MAP_COLORS, MARK_COLORS, PHONE_WIDTH, RADIUS, SDG_TILE_TINT, SPACE, tint } from "./theme";
+import { CHART_COLORS, COLORS, coverColors, ESG_COLORS, MAP_COLORS, MARK_COLORS, OCEAN_COLORS, PHONE_WIDTH, RADIUS, SDG_TILE_TINT, SPACE, tint } from "./theme";
 import { SDGS } from "./sdg";
 import { pointsAttr, radarPolygon, radarRing, radarVertex, segmentsOf } from "./radar";
 
@@ -14,6 +14,20 @@ const contrast = (a: string, b: string) => {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 };
+
+describe("이벤트 배너의 바다 색", () => {
+  it("글자(ink)는 하늘 · 모래 · 흰 유리판 · 해 색 배지 위에서, 흰 글자는 ink 단추 위에서 4.5:1 이상", () => {
+    for (const bg of [OCEAN_COLORS.sky, OCEAN_COLORS.skyDeep, OCEAN_COLORS.sand, OCEAN_COLORS.sandDeep, OCEAN_COLORS.foam, OCEAN_COLORS.sun]) {
+      expect(contrast(OCEAN_COLORS.ink, bg), bg).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(OCEAN_COLORS.onInk, OCEAN_COLORS.ink)).toBeGreaterThanOrEqual(4.5);
+    for (const [name, value] of Object.entries(OCEAN_COLORS)) expect(value, name).toMatch(/^#[0-9A-F]{6}$/);
+  });
+
+  it("바다는 밝아서 흰 글자를 바로 올리지 않아요 (그래서 유리판을 써요)", () => {
+    expect(contrast(OCEAN_COLORS.onInk, OCEAN_COLORS.sea)).toBeLessThan(4.5);
+  });
+});
 
 describe("디자인 토큰", () => {
   it("색은 모두 #RRGGBB (또는 rgba)이에요", () => {

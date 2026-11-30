@@ -9,7 +9,7 @@ import type { MessageKey } from "./messages";
 /** 운영 서버(Render). 웹은 NEXT_PUBLIC_API_URL 로 바꿀 수 있어요 */
 export const DEFAULT_API_BASE_URL = "https://sdgs-compass-api.onrender.com";
 export const KIKAKUSHO_API_PATH = "/v1/kikakusho";
-/** 앱의 버튼이 브라우저로 여는 웹 화면 (GitHub Pages). 앱은 EXPO_PUBLIC_KIKAKUSHO_URL 로 바꿀 수 있어요 */
+/** 앱의 홈 배너가 브라우저로 여는 웹의 이벤트 소개 화면 (GitHub Pages — 여기서 「ひとことを書く」로 작성 화면에 가요). 앱은 EXPO_PUBLIC_KIKAKUSHO_URL 로 바꿀 수 있어요 */
 export const KIKAKUSHO_WEB_URL = "https://atome9797.github.io/sdgs-compass/kikakusho/";
 /** 한마디의 최대 글자 수 (서버와 같게 줄바꿈 · 빈칸을 하나로 접은 뒤 UTF-16 단위로 세요) */
 export const HITOKOTO_MAX = 300;

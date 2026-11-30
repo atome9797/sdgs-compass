@@ -65,6 +65,25 @@ export const GAME_COLORS = {
 } as const;
 
 /**
+ * 이벤트(ひとことクエスト) 배너 · 소개 화면의 「깨끗한 바다」 색: 하늘 → 물빛 바다 → 흰 물거품 → 모래.
+ * 웹(globals.css 의 --ocean-*)과 앱이 같은 값을 써요(globals.test.ts). 바다(sea*)는 밝아서 그 위에 글자를 바로 올리지 않아요 —
+ * 글자는 하늘 · 모래 · 흰 유리판(foam) 위의 ink, ink 단추 위의 onInk, 해 색(sun) 배지 위의 ink 만 써요(4.5:1 이상, theme.test.ts).
+ */
+export const OCEAN_COLORS = {
+  sky: "#DFF4FB",
+  skyDeep: "#B7E5F5",
+  seaDeep: "#0A8DB0",
+  sea: "#16B4CB",
+  seaLight: "#5FDCEA",
+  foam: "#FFFFFF",
+  sand: "#F2DFB6",
+  sandDeep: "#E6C98F",
+  ink: "#0B3A5B",
+  onInk: "#FFFFFF",
+  sun: "#FFD54A",
+} as const;
+
+/**
  * 퀘스트 의뢰서(#39, 양피지 두루마리)의 색 — ink · seal 은 웹의 --scroll-ink · --scroll-seal 과 같아요(globals.test.ts).
  * 종이 · 두루마리 · 열쇠말 칸의 색은 앱(QuestScroll)이 쓰고, 웹은 CSS 그라데이션으로 같은 색 계열을 써요.
  */

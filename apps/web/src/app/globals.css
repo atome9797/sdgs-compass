@@ -64,6 +64,17 @@
   --game-ink: #1B2333; /* 이름표의 글자 · 테두리 (GAME_COLORS.ink) */
   --game-hp: #3FBF6F; /* 몬스터 HP 막대 (GAME_COLORS.hp) */
   --game-hp-track: #3A4258; /* HP 막대의 바탕 (GAME_COLORS.hpTrack) */
+  --ocean-sky: #DFF4FB; /* 「ひとことクエスト」 이벤트의 깨끗한 바다: 하늘 (OCEAN_COLORS.sky) */
+  --ocean-sky-deep: #B7E5F5; /* 수평선 쪽 하늘 */
+  --ocean-sea-deep: #0A8DB0; /* 수평선 쪽 바다 (글자를 바로 올리지 않아요) */
+  --ocean-sea: #16B4CB; /* 물빛 바다 */
+  --ocean-sea-light: #5FDCEA; /* 물가의 얕은 바다 */
+  --ocean-foam: #FFFFFF; /* 물거품 · 유리판 */
+  --ocean-sand: #F2DFB6; /* 모래 */
+  --ocean-sand-deep: #E6C98F; /* 젖은 모래 */
+  --ocean-ink: #0B3A5B; /* 하늘 · 모래 · 유리판 위의 글자, 단추 바탕 */
+  --ocean-on-ink: #FFFFFF; /* 단추 위의 글자 */
+  --ocean-sun: #FFD54A; /* 배지 (그 위 글자는 --ocean-ink) */
   --scroll-ink: #3B2A1A; /* 의뢰서(#39)의 먹 글자 */
   --scroll-seal: #B8322A; /* 의뢰서의 붉은 도장 */
   --map-paper: #F4ECD8; /* #57 홈의 바탕 = 모험 지도: 양피지 (MAP_COLORS.paper) */
@@ -1105,6 +1116,54 @@ a.chip { text-decoration: none; }
 .kikakusho-google:empty { min-height: 0; }
 .kikakusho-account { padding: 4px 2px; }
 .kikakusho-account .link-more { background: none; border: 0; padding: 0; min-height: var(--tap); }
+
+/* 「ひとことクエスト」 이벤트: 홈의 배너 · 이벤트 소개 — 바탕은 바다 사진(public/event/beach.webp), 글자는 흰 유리판 위의 --ocean-ink 만 (core 의 OCEAN_COLORS) */
+.beach-photo { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 14px; border-radius: 20px; overflow: hidden; color: var(--ocean-ink); text-decoration: none; background-color: var(--ocean-sea); background-size: cover; background-position: 38% 60%; background-repeat: no-repeat; box-shadow: 0 10px 26px rgba(10, 110, 140, 0.22); }
+.beach-photo:hover { text-decoration: none; }
+.beach-card { background: rgba(255, 255, 255, 0.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-radius: 16px; padding: 14px 16px; box-shadow: 0 4px 16px rgba(10, 80, 110, 0.14); }
+.beach-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.beach-badge { align-self: flex-start; display: inline-flex; align-items: center; min-height: 26px; padding: 0 12px; border-radius: var(--radius-pill); background: var(--ocean-sun); color: var(--ocean-ink); font-size: var(--fs-xs); font-weight: 900; letter-spacing: 0.02em; }
+.beach-badge--closed { background: var(--ocean-sky); }
+.beach-cta { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 50px; padding: 0 22px; border-radius: var(--radius-pill); background: var(--ocean-ink); color: var(--ocean-on-ink); font-size: var(--fs-md); font-weight: 900; box-shadow: 0 4px 12px rgba(11, 58, 91, 0.35); }
+a.beach-cta:hover { text-decoration: none; filter: brightness(1.12); }
+.beach-cta:focus-visible, .event-banner:focus-visible { outline: 3px solid var(--ocean-ink); outline-offset: 3px; }
+.beach-days { display: inline-flex; align-items: center; min-height: 28px; padding: 0 12px; border-radius: var(--radius-pill); background: rgba(255, 255, 255, 0.9); color: var(--ocean-ink); font-size: var(--fs-xs); font-weight: 800; white-space: nowrap; }
+
+.event-banner { min-height: 330px; }
+.event-banner:active { transform: translateY(1px); }
+.event-banner__top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.event-banner__kicker { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.04em; }
+.event-banner__title { margin-top: 8px; font-size: clamp(26px, 7.4vw, 32px); font-weight: 900; line-height: 1.2; }
+.event-banner__catch { margin-top: 6px; font-size: var(--fs-lg); font-weight: 800; line-height: 1.5; }
+.event-banner__meta { margin-top: 8px; font-size: var(--fs-sm); font-weight: 700; line-height: 1.6; }
+
+.prize-thumb { display: inline-grid; place-items: center; flex: none; overflow: hidden; border-radius: 18px; background: var(--ocean-sky); border: 2px solid #FFFFFF; box-shadow: 0 2px 8px rgba(10, 110, 140, 0.18); }
+.prize-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.prize-thumb--sm { width: 46px; height: 46px; font-size: 22px; }
+.prize-thumb--md { width: 56px; height: 56px; font-size: 26px; }
+.prize-thumb--lg { width: 72px; height: 72px; font-size: 34px; }
+
+.event-hero { min-height: 360px; }
+.event-hero__title { font-size: clamp(28px, 8vw, 36px); font-weight: 900; line-height: 1.2; }
+.event-hero__catch { font-size: var(--fs-lg); font-weight: 800; line-height: 1.5; }
+.event-text { line-height: 1.75; }
+.event-theme { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--ocean-sky); color: var(--ocean-ink); font-weight: 800; line-height: 1.5; }
+.event-theme__label { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.04em; }
+.event-facts { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: var(--fs-sm); }
+.event-steps { display: flex; flex-direction: column; gap: 10px; }
+.event-step { display: flex; gap: 12px; align-items: flex-start; }
+.event-step__n { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: var(--ocean-ink); color: var(--ocean-on-ink); font-weight: 900; }
+.prize-tier { border-top: 4px solid var(--ocean-sea); }
+.prize-tier--excellent { border-top-color: var(--ocean-sun); }
+.prize-tier__title { font-size: var(--fs-lg); font-weight: 900; }
+.prize-list { display: flex; flex-direction: column; gap: 10px; }
+.prize-item { display: flex; align-items: center; gap: 12px; }
+.prize-item__label { font-weight: 700; line-height: 1.5; }
+.event-host { display: flex; gap: 12px; align-items: center; }
+.event-host__logo { width: 64px; height: 64px; flex: none; border-radius: 16px; }
+.event-logos { display: flex; flex-wrap: wrap; gap: 10px; }
+.event-logos img { height: 48px; width: auto; max-width: 160px; object-fit: contain; }
+.event-write { margin-top: 4px; }
 
 /* 기업용 「企画書と根拠レポート」(실데이터 · 접속 코드) */
 .company-item__title { font-size: var(--fs-md); font-weight: 800; line-height: 1.5; color: var(--text); }

@@ -7,6 +7,7 @@ import { b2b } from "./messages/b2b";
 import { b2c } from "./messages/b2c";
 import { battle } from "./messages/battle";
 import { common } from "./messages/common";
+import { company } from "./messages/company";
 import { extraMobile } from "./messages/extraMobile";
 import { extraWeb } from "./messages/extraWeb";
 import { feed } from "./messages/feed";
@@ -17,7 +18,7 @@ import { settings } from "./messages/settings";
 import { summary } from "./messages/summary";
 import { wallet } from "./messages/wallet";
 
-export const MESSAGES = { ...common, ...b2c, ...battle, ...b2b, ...feed, ...settings, ...summary, ...wallet, ...research, ...network, ...admin, ...adminFinance, ...kikakusho, ...extraWeb, ...extraMobile } as const;
+export const MESSAGES = { ...common, ...b2c, ...battle, ...b2b, ...feed, ...settings, ...summary, ...wallet, ...research, ...network, ...admin, ...adminFinance, ...kikakusho, ...company, ...extraWeb, ...extraMobile } as const;
 export type MessageKey = keyof typeof MESSAGES;
 
 /** 사전에서 문구를 꺼내 {자리표시자}를 채워요 */

@@ -33,6 +33,8 @@ export const ROUTES = {
   b2bFeed: "/b2b/feed",
   b2bFeedNew: "/b2b/feed/new",
   b2bSettings: "/b2b/settings",
+  /** 기업용 「企画書と根拠レポート」(실데이터 · 접속 코드): 퀘스트로 모인 기획서 목록과 상세(?id=) — AI 가 웹 검색으로 모은 근거 보고서 */
+  b2bKikakusho: "/b2b/kikakusho",
   /** 기업의 연구 의뢰: 목록(성과 확인·완료)과 새 의뢰(?proposal= 로 아이디어를 골라 둔 채 열어요) */
   b2bResearch: "/b2b/research",
   b2bResearchNew: "/b2b/research/new",
@@ -136,6 +138,8 @@ export const shareHref = (activityId?: string | null): string => buildHref(ROUTE
 export const labRequestHref = (id: string): string => buildHref(ROUTES.labRequest, { id });
 export const labHref = (field?: string | null): string => buildHref(ROUTES.lab, { field: field === "all" ? null : field });
 export const b2bResearchHref = (posted?: string | null): string => buildHref(ROUTES.b2bResearch, { posted });
+/** 기업용 「企画書と根拠レポート」: id 가 있으면 그 기획서의 상세 */
+export const companyKikakushoHref = (id?: string | null): string => buildHref(ROUTES.b2bKikakusho, { id });
 export const researchNewHref = (proposalId?: string | null): string => buildHref(ROUTES.b2bResearchNew, { proposal: proposalId });
 export const networkHref = (opts: { tab?: string | null; category?: string | null; sort?: string | null; q?: string | null } = {}): string =>
   buildHref(ROUTES.b2bNetwork, { tab: opts.tab === "find" ? null : opts.tab, category: opts.category, sort: opts.sort === "rating" ? null : opts.sort, q: opts.q ? opts.q : null });

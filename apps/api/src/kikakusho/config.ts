@@ -1,8 +1,9 @@
 // 한마디 → 기획서 AI 의 환경 변수. 모두 선택이에요: ANTHROPIC_API_KEY 가 없으면 AI 는 꺼진 채로 서버가 떠요.
-// 비밀값(ANTHROPIC_API_KEY · ADMIN_API_TOKEN)은 저장소에 넣지 않고 실행 환경(호스팅의 비밀값 설정, 내 컴퓨터의 .env)에서만 줘요.
+// 비밀값(ANTHROPIC_API_KEY · ADMIN_API_TOKEN · COMPANY_ACCESS_CODE)은 저장소에 넣지 않고 실행 환경(호스팅의 비밀값 설정, 내 컴퓨터의 .env)에서만 줘요.
 // 오류 문장에는 값 자체를 싣지 않아요.
 import { ConfigError } from "../config";
 import { GOOGLE_CLIENT_ID_PATTERN } from "./googleAuth";
+import { DEFAULT_RESEARCH_MODEL, RESEARCH_EFFORTS, type ResearchEffort } from "./research";
 import { DEFAULT_THEME, MAX_THEME_LENGTH } from "./rules";
 
 /** 기본 모델. 속도와 품질의 균형 (docs/ai-kikakusho.md 의 「모델과 비용」) */
@@ -27,7 +28,28 @@ export interface KikakushoConfig {
   readonly publicLimits: PublicLimits;
   /** Google 로그인의 웹 클라이언트 ID (공개값). 없으면 공개 주소는 꺼져요 */
   readonly googleClientId: string | null;
+  /** 근거 보고서 (대상 기획서마다 AI 가 웹 검색으로 근거 · 자료를 모아요. 기업용 화면에서만 보여요) */
+  readonly research: ResearchConfig;
+  /** 기업용 화면의 접속 코드 (GET /v1/company/kikakusho). 없으면 null (그 주소는 꺼짐) */
+  readonly companyAccessCode: string | null;
 }
+
+export interface ResearchConfig {
+  /** KIKAKUSHO_RESEARCH=on|off (기본 on). ANTHROPIC_API_KEY 가 없으면 켜도 돌지 않아요 */
+  readonly enabled: boolean;
+  readonly model: string;
+  readonly effort: ResearchEffort;
+  /** 하루(24시간)에 조사를 시작하는 최대 건수 — 하루 비용의 상한이에요 */
+  readonly dailyLimit: number;
+  /** 보고서 한 건에서 웹 검색을 쓰는 최대 횟수 */
+  readonly maxSearches: number;
+  /** 기획서가 들어오고 이만큼(분) 기다렸다가 조사해요. 그 사이에 같은 사람이 고쳐 쓰면 새 것만 조사해요 */
+  readonly settleMinutes: number;
+}
+
+export const DEFAULT_RESEARCH: Omit<ResearchConfig, "enabled" | "model" | "effort"> = { dailyLimit: 30, maxSearches: 8, settleMinutes: 10 };
+
+const MIN_COMPANY_CODE_LENGTH = 24;
 
 /** 공개 주소의 횟수 제한. 프로세스 하나의 메모리에서 세요 (다시 배포하거나 다시 켜면 처음부터 세요) */
 export interface PublicLimits {
@@ -60,11 +82,36 @@ function intSetting(source: Readonly<Record<string, string | undefined>>, name: 
   return value;
 }
 
-function publicSwitch(raw: string | undefined): boolean {
+/** on · off 스위치. 비어 있으면 fallback */
+function onOff(name: string, raw: string | undefined, fallback: boolean): boolean {
   const value = (raw ?? "").trim().toLowerCase();
-  if (value === "" || value === "off") return false;
+  if (value === "") return fallback;
+  if (value === "off") return false;
   if (value === "on") return true;
-  throw new ConfigError("KIKAKUSHO_PUBLIC 은(는) on 또는 off 여야 해요");
+  throw new ConfigError(`${name} 은(는) on 또는 off 여야 해요`);
+}
+
+function researchSetting(source: Readonly<Record<string, string | undefined>>): ResearchConfig {
+  const model = (source.KIKAKUSHO_RESEARCH_MODEL ?? "").trim() || DEFAULT_RESEARCH_MODEL;
+  if (!/^claude-[a-z0-9.-]+$/.test(model)) throw new ConfigError("KIKAKUSHO_RESEARCH_MODEL 은 claude- 로 시작하는 모델 ID 여야 해요 (예: claude-opus-5-5)");
+  const effort = (source.KIKAKUSHO_RESEARCH_EFFORT ?? "").trim() || "max";
+  if (!(RESEARCH_EFFORTS as readonly string[]).includes(effort)) throw new ConfigError("KIKAKUSHO_RESEARCH_EFFORT 는 low · medium · high · xhigh · max 중 하나여야 해요");
+  return {
+    enabled: onOff("KIKAKUSHO_RESEARCH", source.KIKAKUSHO_RESEARCH, true),
+    model,
+    effort: effort as ResearchEffort,
+    dailyLimit: intSetting(source, "KIKAKUSHO_RESEARCH_DAILY_LIMIT", DEFAULT_RESEARCH.dailyLimit, 1, 500),
+    maxSearches: intSetting(source, "KIKAKUSHO_RESEARCH_MAX_SEARCHES", DEFAULT_RESEARCH.maxSearches, 1, 20),
+    settleMinutes: intSetting(source, "KIKAKUSHO_RESEARCH_SETTLE_MINUTES", DEFAULT_RESEARCH.settleMinutes, 0, 120),
+  };
+}
+
+function companyCodeSetting(raw: string | undefined): string | null {
+  const code = secret("COMPANY_ACCESS_CODE", raw);
+  if (code !== null && code.length < MIN_COMPANY_CODE_LENGTH) {
+    throw new ConfigError(`COMPANY_ACCESS_CODE 는 ${MIN_COMPANY_CODE_LENGTH}자 이상의 무작위 문자열이어야 해요 (예: openssl rand -hex 16)`);
+  }
+  return code;
 }
 
 function googleClientIdSetting(raw: string | undefined): string | null {
@@ -102,7 +149,7 @@ export function loadKikakushoConfig(source: Readonly<Record<string, string | und
     effort: rawEffort as KikakushoEffort,
     adminToken,
     hourlyLimit,
-    publicEnabled: publicSwitch(source.KIKAKUSHO_PUBLIC),
+    publicEnabled: onOff("KIKAKUSHO_PUBLIC", source.KIKAKUSHO_PUBLIC, false),
     publicTheme: publicThemeSetting(source.KIKAKUSHO_PUBLIC_THEME),
     googleClientId: googleClientIdSetting(source.GOOGLE_CLIENT_ID),
     publicLimits: {
@@ -110,5 +157,7 @@ export function loadKikakushoConfig(source: Readonly<Record<string, string | und
       hourly: intSetting(source, "KIKAKUSHO_PUBLIC_HOURLY_LIMIT", DEFAULT_PUBLIC_LIMITS.hourly, 1, 1000),
       daily: intSetting(source, "KIKAKUSHO_PUBLIC_DAILY_LIMIT", DEFAULT_PUBLIC_LIMITS.daily, 1, 10000),
     },
+    research: researchSetting(source),
+    companyAccessCode: companyCodeSetting(source.COMPANY_ACCESS_CODE),
   };
 }

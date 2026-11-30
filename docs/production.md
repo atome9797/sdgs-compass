@@ -1,7 +1,7 @@
 # 운영 서버 — 데모에서 실제 서비스로 (첫 조각, 2026-11-28)
 
 > 이 문서는 설계 메모와 지금 들어 있는 코드의 설명이에요. **법률 자문이 아니고**, 개인정보·약관에 관한 부분은 실제 운영 전에 전문가의 확인을 받을 예정이에요(아래 [전문가에게 확인할 것](#전문가에게-확인할-것)).
-> 서버는 **아직 어디에도 배포하지 않았어요.** 비밀값과 실제 데이터는 저장소에 없고, 시험에 쓰는 사람·기업·과제는 모두 가상이에요.
+> 서버는 2026-11-30 부터 **Render 무료 웹 서비스 + Neon 무료 DB** 에 올려요 ([무료로 배포하기](#무료로-배포하기-render--neon)). 비밀값과 실제 데이터는 저장소에 없고, 시험에 쓰는 사람·기업·과제는 모두 가상이에요.
 
 ## 한 줄 요약
 
@@ -17,7 +17,9 @@
 | `apps/api/src/repo.ts` | 데이터를 읽는 창구(`ApiRepo`)와 시험용 메모리 구현 |
 | `apps/api/src/pgRepo.ts` | PostgreSQL 질의. 값은 모두 자리표(`$1`)로 넘겨요 |
 | `apps/api/src/app.ts` | HTTP 층(Hono): 요청 확인, JSON 응답, CORS, 오류 처리, 기록 |
-| `apps/api/src/server.ts` | 서버 띄우기: 읽기 전용 DB 연결, 끝낼 때 정리 |
+| `apps/api/src/server.ts` | 서버 띄우기: DB 연결(연결마다 읽기 전용), 끝낼 때 정리 |
+| `apps/api/src/dbSession.ts` | 연결마다 거는 세션 설정: 읽기 전용 + 질의 시간 제한 (`SET` 으로 보내서 Neon 같은 관리형 DB 에서도 같게 동작해요) |
+| `apps/api/src/dbSetup.ts` · `src/cli/db-setup.ts` | DB 를 처음 한 번 준비하는 명령(`npm run db:setup -w @sdgs-compass/api`): 표가 없을 때만 `db/schema.sql` · `db/seed.sql` 을 한 트랜잭션으로 올려요 |
 | `apps/api/.env.example` | 환경 변수 예시 (값을 채운 `.env` 는 커밋하지 않아요) |
 | `apps/api/src/kikakusho/` | 한마디 → 6칸 기획서 AI(Claude API): 규칙 · 결과 확인 · 연락처 가리기 · 글 만들기 ([ai-kikakusho.md](ai-kikakusho.md)) |
 | `apps/api/src/cli/kikakusho.ts` | 운영팀이 내 컴퓨터에서 쓰는 명령(`npm run kikakusho`). 서버 · DB 없이 돌아요 |
@@ -58,7 +60,7 @@ flowchart LR
 ## 지키는 원칙
 
 - **비밀값은 저장소에 넣지 않아요.** 접속 주소는 실행 환경에서만 주고(`DATABASE_URL`), `.gitignore` 가 `.env` 를 막아요.
-- **읽기 전용으로 두 번 막아요.** 서버는 DB 연결을 읽기 전용(`default_transaction_read_only=on`)으로 열고, DB 사용자도 읽기 권한만 주는 걸 권해요.
+- **읽기 전용으로 두 번 막아요.** 서버는 연결마다 세션을 읽기 전용(`SET default_transaction_read_only = on`)으로 걸고, DB 사용자도 읽기 권한만 주는 걸 권해요. (무료 배포의 첫 단계는 DB 소유자 사용자 하나로 시작해요 — [무료로 배포하기](#무료로-배포하기-render--neon))
 - **값은 자리표로만 넘겨요.** SQL 문장에 값을 이어 붙이지 않아요.
 - **허용한 주소의 브라우저만 읽을 수 있어요.** `CORS_ORIGINS` 에 적은 주소에만 CORS 머리말을 붙이고, `*` 는 받지 않아요. 운영에서는 https 주소만 받아요.
 - **오류 응답에 내부 사정을 싣지 않아요.** 자세한 내용은 서버 기록에만 남겨요.
@@ -107,6 +109,51 @@ API_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_a
 - DB 시험(`pgRepo.int.test.ts`)은 진짜 PostgreSQL 에 가상의 기업과 과제를 넣고 읽어 봐요. 모두 트랜잭션 안에서 하고 `ROLLBACK` 해서 DB 에 남지 않아요. `API_TEST_DATABASE_URL` 이 없으면 건너뛰어요.
 - CI 의 `api` 작업(`.github/workflows/ci.yml`)이 타입 검사와 두 시험을 모두 돌려요. CI 에서는 DB 시험이 건너뛰어지면 실패해요(`API_TEST_REQUIRE_DB=1`).
 
+## 무료로 배포하기 (Render + Neon)
+
+2026-11-30 에 정한 첫 배포예요. 돈이 들지 않는 대신, 아래의 한계가 있어요.
+
+| 무엇 | 어디 | 메모 |
+| --- | --- | --- |
+| API (`apps/api`) | [Render](https://render.com/docs/free) 무료 웹 서비스, 싱가포르 | 15분 동안 요청이 없으면 잠들고, 다시 깨어나는 데 최대 1분쯤 걸려요. 무료 시간(한 달 750시간)은 워크스페이스 전체가 나눠 써요 |
+| DB | [Neon](https://neon.com/faqs/managed-postgres-databases-free-tier) 무료 플랜, AWS 싱가포르(`aws-ap-southeast-1`) | 기간 제한 없음, 프로젝트당 1GB. 5분 동안 쓰지 않으면 꺼지고, 다음 요청에서 깨어나요 |
+| AI | Claude API | 쓴 만큼 내요 ([ai-kikakusho.md](ai-kikakusho.md)) |
+
+Render 의 무료 Postgres 는 만든 지 30일 뒤에 만료돼서 쓰지 않아요.
+
+### Render 설정
+
+| 항목 | 값 |
+| --- | --- |
+| Build Command | `npm ci --no-audit --no-fund -w @sdgs-compass/api && if [ "$DB_AUTO_SETUP" = "1" ]; then npm run db:setup -w @sdgs-compass/api; fi` |
+| Start Command | `npm run start -w @sdgs-compass/api` |
+| Branch · Auto-Deploy | `main` · 끔 (main 에는 웹 · 앱 커밋도 많아서, API 를 바꿨을 때만 손으로 배포해요) |
+| Region · Plan | Singapore · Free |
+| Health Check Path | `/healthz` (대시보드의 Settings 에서) |
+
+`-w @sdgs-compass/api` 로 API 와 그 의존성만 설치해요 (웹 · 앱은 설치하지 않아요). Node 버전은 `.nvmrc` 를 따라요.
+
+### 환경 변수
+
+| 이름 | 값 | 메모 |
+| --- | --- | --- |
+| `NODE_ENV` | `production` | |
+| `HOST` | `0.0.0.0` | `PORT` 는 Render 가 넣어 줘요 |
+| `CORS_ORIGINS` | `https://atome9797.github.io` | 웹 데모(GitHub Pages) |
+| `DATABASE_URL` | Neon 의 **직접 연결** 주소 | 비밀값. Render 대시보드에서만 넣어요. Neon 의 Connect 창에서 Connection pooling 을 끄면 나오는, 호스트 이름에 `-pooler` 가 없는 주소예요 |
+| `DB_AUTO_SETUP` | `1` | 처음 한 번 표를 만들어요. 이미 있으면 아무것도 하지 않아서 그대로 둬도 되고, 지워도 돼요 |
+| `ANTHROPIC_API_KEY` · `ADMIN_API_TOKEN` | (선택) | 관리자 주소 `POST /v1/admin/kikakusho` 를 켤 때만 ([ai-kikakusho.md](ai-kikakusho.md)) |
+
+**직접 연결 주소를 쓰는 까닭**: 서버는 연결마다 `SET` 으로 읽기 전용 · 시간 제한을 걸어요. Neon 의 풀러(`-pooler`) 주소는 트랜잭션마다 실제 연결을 바꿔서 `SET` 이 유지되지 않아요. 이 서버는 연결을 5개까지만 열어서 직접 연결로 충분해요.
+
+### 순서
+
+1. Render 에 웹 서비스를 만들어요 (위의 설정, `DATABASE_URL` 은 아직 임시 값). `/healthz` 는 200, `/readyz` 는 DB 가 없어서 503 이에요.
+2. Neon 에 가입하고 프로젝트를 만들어요 (지역: AWS Asia Pacific (Singapore)). 직접 연결 주소를 복사해요.
+3. Render 대시보드의 Environment 에서 `DATABASE_URL` 을 그 주소로 바꾸고 `DB_AUTO_SETUP=1` 을 넣은 뒤, Save, rebuild, and deploy.
+4. 빌드 기록에 「DB 를 준비했어요」가 나오고, `/readyz` 가 200 이면 끝이에요.
+5. 이 단계에서는 Neon 의 소유자 사용자 하나로 시작해요. 쓰기 기능을 넣기 전에 [읽기 전용 사용자](#지키는-원칙)를 만들어 `DATABASE_URL` 을 바꾸고, 표 만들기용 주소는 따로 둬요.
+
 ## 남은 단계 (v1.0 첫 공개 출시)
 
 1. **읽기 넓히기**: 기업, 과제의 Q&A, 팀 모집 글.
@@ -123,7 +170,7 @@ API_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_a
 | 주제 | 지금 | 정할 내용 |
 | --- | --- | --- |
 | 서버 프레임워크 | Hono + `pg` 로 얇게 시작했어요 | 스키마 주석에 적었던 NestJS · FastAPI 안과 달라요. 이대로 갈지 정해요 (지금은 파일 6개라 바꾸기 쉬워요) |
-| 호스팅 | 정하지 않았어요 | API 와 관리형 PostgreSQL 을 어디에 둘지. 일본 리전, 백업, 요금은 정할 때 공식 안내를 확인해요 |
+| 호스팅 | Render 무료(API) + Neon 무료(DB), 둘 다 싱가포르로 시작했어요 (2026-11-30) | 사용자가 늘 때의 유료 전환, 일본 리전, 백업 |
 | 서버 코드의 공개 범위 | 이 공개 저장소에 있어요 | 그대로 공개로 둘지, 서버만 비공개 저장소로 나눌지 |
 | 로그인 방식 | 없어요 | 이메일 링크 · 소셜(스키마의 `oauth_provider` 는 google · kakao · apple) 중 무엇부터 할지 |
 | 실행 방식 | `tsx` 로 TypeScript 를 바로 실행해요 | 호스팅을 정할 때 번들 · 컨테이너 방식을 정해요 |

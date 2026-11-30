@@ -1851,7 +1851,7 @@ npm run api                                 # http://127.0.0.1:8787  (/healthz �
 npm test -w @sdgs-compass/api               # 단위 시험. API_TEST_DATABASE_URL 을 주면 DB 시험도 돌아요
 ```
 
-공개된 과제를 읽기만 하는 작은 서버예요. 아직 배포하지 않았고 화면은 여전히 샘플 데이터를 써요. 자세한 내용은 [docs/production.md](docs/production.md).
+공개된 과제를 읽기만 하는 작은 서버예요. 화면은 여전히 샘플 데이터를 써요. Render(무료) + Neon(무료)에 올리는 방법과 자세한 내용은 [docs/production.md](docs/production.md).
 한마디 → 기획서 AI(Claude API)는 운영팀의 명령(`npm run kikakusho`)과 관리자 주소로 들어 있어요 — [docs/ai-kikakusho.md](docs/ai-kikakusho.md).
 
 ### 스크립트
@@ -1861,6 +1861,7 @@ npm test -w @sdgs-compass/api               # 단위 시험. API_TEST_DATABASE_U
 | `npm run dev` · `npm run build` | 웹 개발 서버 · 빌드 |
 | `npm run mobile` | Expo 개발 서버 |
 | `npm run api` | (준비 중) 운영 서버 API 개발 서버 — `apps/api/.env` 필요 |
+| `npm run db:setup -w @sdgs-compass/api` | `DATABASE_URL` 의 빈 DB 에 `db/schema.sql` · `db/seed.sql` 을 처음 한 번 올리기 (표가 있으면 아무것도 하지 않아요) |
 | `npm run kikakusho -- --in <파일>` | 한마디(한 줄에 하나)를 6칸 기획서로 — Claude API, `apps/api/.env` 의 `ANTHROPIC_API_KEY` 필요 ([docs/ai-kikakusho.md](docs/ai-kikakusho.md)) |
 | `npm run check` | react 한 벌 · lint · 테스트 · 빌드 · 타입 검사 (웹 + 공용 패키지) |
 | `npm run lint` · `npm test` · `npm run typecheck` | 전체 워크스페이스 |

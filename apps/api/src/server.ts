@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import pg from "pg";
 import { type KikakushoDeps, createApp } from "./app";
 import { ConfigError, loadConfig } from "./config";
+import { applySessionSetup } from "./dbSession";
 import { type KikakushoConfig, loadKikakushoConfig } from "./kikakusho/config";
 import { createClaudeModel } from "./kikakusho/generate";
 import { createPgRepo } from "./pgRepo";
@@ -31,14 +32,14 @@ function main(): void {
   const pool = new pg.Pool({
     connectionString: config.databaseUrl,
     max: config.poolMax,
-    connectionTimeoutMillis: 5000,
+    // 쉬고 있던 관리형 DB(Neon 등)가 깨어나는 시간을 넉넉히 기다려요
+    connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 30_000,
-    statement_timeout: config.statementTimeoutMs,
     application_name: "sdgs-compass-api",
-    // 지금은 읽기만 해요. 연결 자체를 읽기 전용으로 열어서, 실수로 쓰는 질의가 들어가도 DB 가 거절하게 해요.
-    // (쓰기 기능을 넣을 때는 쓰기용 연결을 따로 만들어요 — docs/production.md)
-    options: "-c default_transaction_read_only=on",
   });
+  // 지금은 읽기만 해요. 연결마다 세션을 읽기 전용으로 걸어서, 실수로 쓰는 질의가 들어가도 DB 가 거절하게 해요.
+  // (쓰기 기능을 넣을 때는 쓰기용 연결을 따로 만들어요 — docs/production.md)
+  applySessionSetup(pool, config.statementTimeoutMs, (error) => log({ at: new Date().toISOString(), level: "error", msg: "db session setup failed", error: error.name }));
   // 쉬고 있던 연결이 끊겨도 프로세스가 죽지 않게 해요 (다음 요청에서 새로 연결해요)
   pool.on("error", (error) => log({ at: new Date().toISOString(), level: "error", msg: "idle db client error", error: error.name }));
 

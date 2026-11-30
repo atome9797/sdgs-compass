@@ -85,7 +85,7 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 
 시험 서버 기간 동안 **Google 로 로그인한 누구나** 웹의 버튼으로 한마디를 기획서로 만들 수 있고, 만든 기획서는 **퀘스트 응모로 기록**돼요. 입상하면 그 Google 메일로 연락해요.
 
-- 화면: 홈 맨 위의 「ひとことクエスト #01」 배너(깨끗한 바다) → 웹 `/kikakusho/`(이벤트 소개: 이벤트 · 참여 방법 · 경품 · 선정과 결과 · 주최) → 「ひとことを書く」 → `/kikakusho/write/`(작성). 앱(APK)의 같은 배너는 이벤트 소개를 휴대폰 브라우저로 열어요 (앱 안에 Google 로그인을 넣으려면 Android 용 설정 · 서명 키가 더 필요해서요). 날짜 · 경품은 `packages/core/src/questEvent.ts`(모집 요강과 같아요), 경품 사진 · 회사 로고는 `apps/web/public/event/` 에 파일을 두고 그 파일에 이름을 적으면 나와요.
+- 화면: 홈 맨 위의 「ひとことクエスト #01」 배너(바다 사진 `apps/web/public/event/beach.webp` · 앱은 `apps/mobile/assets/images/event/beach.jpg`) → 웹 `/kikakusho/`(이벤트 소개: 이벤트 · 참여 방법 · 경품 · 선정과 결과 · 주최) → 「ひとことを書く」 → `/kikakusho/write/`(작성). 앱(APK)의 같은 배너는 이벤트 소개를 휴대폰 브라우저로 열어요 (앱 안에 Google 로그인을 넣으려면 Android 용 설정 · 서명 키가 더 필요해서요). 날짜 · 경품은 `packages/core/src/questEvent.ts`(모집 요강과 같아요), 경품 사진 · 회사 로고는 `apps/web/public/event/` 에 파일을 두고 그 파일에 이름을 적으면 나와요.
 - 따로 입력하는 것은 없어요. 이름은 **Google 계정의 프로필 이름 그대로**, 메일은 **입상 연락 · 상품 안내에만** 써요. 로그인은 그 탭에서만 기억해요(탭을 닫으면 사라져요).
 - 관리자 토큰은 웹에 넣지 않았어요 — 공개 저장소와 브라우저에서 그대로 보이기 때문이에요. 대신 서버가 Google 의 ID 토큰을 확인해요(서명 · 받는 쪽 = 우리 클라이언트 ID · 발급자 · 만료 · 메일 확인). `apps/api/src/kikakusho/googleAuth.ts`
 - 켜기: `ANTHROPIC_API_KEY` · `GOOGLE_CLIENT_ID` 가 있고 `KIKAKUSHO_PUBLIC=on` 일 때만. 하나라도 없으면 꺼져 있고(웹은 「いまは試験版をお休みしています。」), 서버 기록에 무엇이 빠졌는지 남겨요.

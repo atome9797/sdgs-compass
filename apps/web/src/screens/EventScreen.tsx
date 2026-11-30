@@ -1,7 +1,7 @@
 "use client";
 
 // 「ひとことクエスト #01」 이벤트 소개 (/kikakusho/ — 홈의 바다 배너 · 앱의 단추가 여는 곳).
-// 깨끗한 바다 머리말(하늘: 제목 → 바다: 테마 · 기간 → 모래: 「ひとことを書く」) → 어떤 이벤트인지 → 참여 방법 → 경품 → 선정과 결과 · 응모할 수 있는 사람 → 주최(· 협력) → 알아 둘 것.
+// 바다 사진 머리말(유리판: 제목 · 문구 → 「ひとことを書く」) → 어떤 이벤트인지 → 참여 방법 → 경품 → 선정과 결과 · 응모할 수 있는 사람 → 주최(· 협력) → 알아 둘 것.
 // 「ひとことを書く」는 한마디 작성 화면(/kikakusho/write/)으로 가요. 날짜 · 경품은 core/questEvent.ts (모집 요강과 같아요).
 import Link from "next/link";
 import { useState } from "react";
@@ -9,7 +9,7 @@ import { pick } from "@sdgs-compass/core/i18n";
 import { KIKAKUSHO_FALLBACK_THEME } from "@sdgs-compass/core/kikakusho";
 import { daysLeft, EVENT_BADGE_KEYS, EVENT_LOGOS, eventPhase, PRIZE_TIERS } from "@sdgs-compass/core/questEvent";
 import { BrandLogo } from "@/components/BrandLogo";
-import { BeachFoam, BeachSkyDecor, BeachSparkles, PrizeThumb } from "@/components/Ocean";
+import { beachPhotoStyle, PrizeThumb } from "@/components/Ocean";
 import { ButtonLink, ScreenHead, Section } from "@/components/ui";
 import { eventAssetSrc } from "@/lib/questEventAssets";
 import { buildHref, ROUTES } from "@/lib/routes";
@@ -34,30 +34,17 @@ export function EventScreen() {
     <div className="screen">
       <ScreenHead title={t("event.kicker")} back={buildHref(ROUTES.home)} backLabel={t("common.back")} />
 
-      <section className="beach event-hero" aria-labelledby="event-hero-title">
-        <div className="beach__sky event-hero__sky">
-          <BeachSkyDecor />
+      <section className="beach-photo event-hero" style={beachPhotoStyle()} aria-labelledby="event-hero-title">
+        <div className="beach-card stack stack--sm">
           <span className={closed ? "beach-badge beach-badge--closed" : "beach-badge"}>{t(EVENT_BADGE_KEYS[phase])}</span>
           <h1 id="event-hero-title" className="event-hero__title">
             {closed ? t("event.closedTitle") : t("event.title")}
           </h1>
           <p className="event-hero__catch">{closed ? t("event.closedCatch") : t("event.catch")}</p>
         </div>
-        <div className="beach__sea event-hero__sea">
-          <BeachSparkles />
-          <div className="beach-glass event-hero__theme">
-            <span className="event-hero__label">{t("event.themeLabel")}</span>
-            <span lang="ja">{KIKAKUSHO_FALLBACK_THEME}</span>
-          </div>
-          <p className="beach-glass event-hero__meta">
-            🗓️ {t("event.period")}
-            <br />🎁 {t("event.prizeLine")}
-          </p>
-        </div>
-        <div className="beach__shore event-hero__shore">
-          <BeachFoam />
+        <div className="beach-foot">
           {closed ? null : (
-            <Link className="beach-cta event-hero__cta" href={buildHref(ROUTES.kikakushoWrite)}>
+            <Link className="beach-cta" href={buildHref(ROUTES.kikakushoWrite)}>
               ✍️ {t("event.write")} <span aria-hidden="true">›</span>
             </Link>
           )}
@@ -66,8 +53,16 @@ export function EventScreen() {
       </section>
 
       <Section title={`🌊 ${t("event.aboutTitle")}`}>
-        <div className="card card--pad stack stack--sm">
+        <div className="card card--pad stack">
           <p className="event-text">{t("event.about")}</p>
+          <div className="event-theme">
+            <span className="event-theme__label">{t("event.themeLabel")}</span>
+            <span lang="ja">{KIKAKUSHO_FALLBACK_THEME}</span>
+          </div>
+          <ul className="event-facts">
+            <li>🗓️ {t("event.period")}</li>
+            <li>🎁 {t("event.prizeLine")}</li>
+          </ul>
         </div>
       </Section>
 

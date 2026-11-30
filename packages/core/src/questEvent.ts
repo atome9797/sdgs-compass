@@ -1,4 +1,4 @@
-// 「ひとことクエスト #01」 이벤트: 웹 · 앱 홈의 바다 배너와 웹의 이벤트 소개 화면(/kikakusho/)이 쓰는 정보.
+// 「ひとことクエスト #01」 이벤트: 웹 · 앱 홈의 배너(바다 사진)와 웹의 이벤트 소개 화면(/kikakusho/)이 쓰는 정보.
 // 날짜 · 대상 · 경품은 운영팀의 모집 요강(Notion 「ひとことクエスト #01｜募集要項・応募規約」)과 같아요 — 바꾸면 둘 다 고쳐요.
 //
 // 경품 사진 · 로고는 나중에 넣어요 (지금은 그림 문자로 보여요):
@@ -88,10 +88,13 @@ export interface EventLogo {
   readonly url: string | null;
 }
 
+/** 배너 · 소개 화면의 바탕 사진 (웹: apps/web/public/event/, 앱: apps/mobile/assets/images/event/beach.jpg 를 따로 묶어요) */
+export const EVENT_PHOTO = "beach.webp";
+
 /** 소개 화면의 「協力」 칸에 보여 줄 회사 로고. 비어 있으면 그 칸을 그리지 않아요 */
 export const EVENT_LOGOS: readonly EventLogo[] = [];
 
 /** 배너 · 소개 화면에 적어 둔 사진 · 로고 파일 이름 모두 (웹의 시험이 파일이 있는지 확인해요) */
 export function eventAssetFiles(): string[] {
-  return [...PRIZE_TIERS.flatMap((tier) => tier.items.flatMap((item) => (item.image ? [item.image] : []))), ...EVENT_LOGOS.map((logo) => logo.file)];
+  return [EVENT_PHOTO, ...PRIZE_TIERS.flatMap((tier) => tier.items.flatMap((item) => (item.image ? [item.image] : []))), ...EVENT_LOGOS.map((logo) => logo.file)];
 }

@@ -79,6 +79,15 @@ export function currentBasePath(): string {
   return normalizeBasePath(process.env.NEXT_PUBLIC_BASE_PATH);
 }
 
+/**
+ * SNS 에서 바로 들어오는 이벤트 주소(소개 · 한마디 쓰기). 처음 온 사람도 언어 · 역할 고르기 없이 열려요
+ * (Gate: 브라우저 언어 · 학생으로 시작 — 나중에 설정에서 바꿔요). pathname 은 basePath 가 빠진 값이에요.
+ */
+export function isEventEntryPath(pathname: string): boolean {
+  const path = pathname.replace(/\/+$/, "");
+  return path === ROUTES.kikakusho || path === ROUTES.kikakushoWrite;
+}
+
 /** 경로 앞의 basePath 를 떼요 ("/sdgs-compass/home/" → "/home/"). basePath 로 시작하지 않으면 그대로 */
 export function stripBasePath(pathname: string, basePath: string): string {
   const base = normalizeBasePath(basePath);

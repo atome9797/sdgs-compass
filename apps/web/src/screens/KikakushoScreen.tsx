@@ -24,6 +24,7 @@ import {
 import type { TFunction } from "@sdgs-compass/core/messages";
 import { eventPhase } from "@sdgs-compass/core/questEvent";
 import { Banner, Button, Counter, Field, ScreenHead, Tag } from "@/components/ui";
+import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
 import { browserClipboardEnv, copyText } from "@/lib/clipboard";
 import { browserSessionStorage, clearLogin, decodeIdToken, isFresh, loadGoogleIdentity, loadLogin, saveLogin, type GoogleLogin } from "@/lib/googleLogin";
 import { fetchWithSignal, webApiBaseUrl } from "@/lib/kikakushoApi";
@@ -281,6 +282,8 @@ export function KikakushoScreen() {
 
       {off ? <Banner tone="warning">{t("kikakusho.error.off")}</Banner> : null}
       {unreachable ? <Banner tone="warning">{t("kikakusho.error.network")}</Banner> : null}
+      {/* SNS 앱 안의 브라우저에서는 Google 로그인이 막혀요 → 로그인 전이면 Safari · Chrome 으로 다시 열도록 */}
+      {login ? null : <InAppBrowserNotice t={t} />}
 
       <form className="stack" onSubmit={submit} noValidate>
         <Field label={t("kikakusho.inputLabel")} hint={t("kikakusho.inputHint")} error={inputError} right={<Counter text={`${length}/${max}`} over={length > max} />}>

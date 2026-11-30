@@ -1,6 +1,6 @@
 "use client";
 
-// 한마디 → 기획서 (AI · 試験版): Google 로 로그인하고 한마디를 쓴 뒤 「企画書にする」를 누르면, 운영 서버가 Claude 로 6칸 기획서를 만들어요.
+// 한마디 → 기획서 (AI · 試験版, /kikakusho/write/ — 이벤트 소개 /kikakusho/ 의 「ひとことを書く」에서 와요): Google 로 로그인하고 한마디를 쓴 뒤 「企画書にする」를 누르면, 운영 서버가 Claude 로 6칸 기획서를 만들어요.
 // 따로 입력하는 것은 없어요 — 이름은 Google 계정의 프로필 이름 그대로, 메일은 입상 연락에만 써요. 만든 기획서는 퀘스트 응모로 남아요.
 // 규칙(6칸 모양 · 테마 고정)과 횟수 한도는 서버가 지키고(docs/ai-kikakusho.md), 이 화면은 로그인 · 보내기 · 그리기만 해요.
 // 로그인(ID 토큰)은 이 탭에서만 기억해요. 한마디 · 결과는 브라우저에 저장하지 않아요.
@@ -22,6 +22,7 @@ import {
   type KikakushoView,
 } from "@sdgs-compass/core/kikakusho";
 import type { TFunction } from "@sdgs-compass/core/messages";
+import { eventPhase } from "@sdgs-compass/core/questEvent";
 import { Banner, Button, Counter, Field, ScreenHead, Tag } from "@/components/ui";
 import { browserClipboardEnv, copyText } from "@/lib/clipboard";
 import { browserSessionStorage, clearLogin, decodeIdToken, isFresh, loadGoogleIdentity, loadLogin, saveLogin, type GoogleLogin } from "@/lib/googleLogin";
@@ -131,6 +132,8 @@ function KikakushoResult({ view, showLangNote, t }: { view: KikakushoView; showL
 
 export function KikakushoScreen() {
   const { locale, t } = useSession();
+  // 응모 기간이 지났으면 맨 위에 알려요 (만들기는 그대로 돼요)
+  const [closed] = useState(() => eventPhase(Date.now()) === "closed");
   const [status, setStatus] = useState<KikakushoStatus | null>(null);
   const [statusLoaded, setStatusLoaded] = useState(false);
   // 이 화면은 언어 · 역할을 고른 뒤(브라우저에서)만 그려져서, 처음부터 이 탭의 로그인을 읽어도 돼요
@@ -267,7 +270,8 @@ export function KikakushoScreen() {
 
   return (
     <div className="screen">
-      <ScreenHead title={t("kikakusho.title")} back={buildHref(ROUTES.home)} backLabel={t("common.back")} side={<Tag tone="info">{t("kikakusho.badge")}</Tag>} />
+      <ScreenHead title={t("kikakusho.title")} back={buildHref(ROUTES.kikakusho)} backLabel={t("event.backToEvent")} side={<Tag tone="info">{t("kikakusho.badge")}</Tag>} />
+      {closed ? <Banner tone="warning">{t("event.closedWriteNote")}</Banner> : null}
       <p className="muted">{t("kikakusho.lead")}</p>
 
       <div className="card card--pad stack stack--sm">

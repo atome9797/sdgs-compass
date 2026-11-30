@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHART_COLORS, COLORS, FONT_SIZE, GAME_COLORS, MAP_COLORS, MARK_COLORS, PHONE_WIDTH, RADIUS, SCROLL_COLORS, SPACE } from "@sdgs-compass/core/theme";
+import { CHART_COLORS, COLORS, FONT_SIZE, GAME_COLORS, MAP_COLORS, MARK_COLORS, OCEAN_COLORS, PHONE_WIDTH, RADIUS, SCROLL_COLORS, SPACE } from "@sdgs-compass/core/theme";
 import { MAP_GRID } from "@sdgs-compass/core/adventureMap";
 import { SLIDE_MS } from "../lib/carousel";
 
@@ -29,6 +29,12 @@ const norm = (value: string) => value.replace(/\s+/g, "").toLowerCase();
 describe("globals.css 와 theme.ts 의 토큰", () => {
   const css = readCss();
   const vars = rootVars(css);
+
+  it("이벤트 바다 색(--ocean-*)이 core 의 OCEAN_COLORS 와 같아요", () => {
+    for (const [key, value] of Object.entries(OCEAN_COLORS)) {
+      expect(norm(vars.get(`--ocean-${kebab(key)}`) ?? ""), key).toBe(norm(value));
+    }
+  });
 
   it("색 토큰이 같아요", () => {
     for (const [key, value] of Object.entries(COLORS)) {

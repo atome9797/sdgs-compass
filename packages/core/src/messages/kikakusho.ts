@@ -1,4 +1,4 @@
-// 한마디 → 기획서 (AI · 試験版) 화면의 문구. 화면은 웹에 있고(Google 로그인), 앱은 홈의 카드에서 웹을 열어요.
+// 한마디 → 기획서 (AI · 試験版) 화면의 문구. 화면은 웹(/kikakusho/write/)에 있고(Google 로그인), 웹 · 앱의 홈 배너 → 이벤트 소개(/kikakusho/)에서 와요.
 // 6칸의 이름은 서버의 기획서 글(apps/api/src/kikakusho/rules.ts 의 FIELD_LABELS)과 같은 말이에요.
 import type { LocalizedText } from "../i18n";
 
@@ -70,9 +70,5 @@ export const kikakusho = {
   "kikakusho.error.network": { ja: "サーバーにつながりませんでした。通信を確かめて、もう一度ためしてください。", ko: "서버에 연결하지 못했어요. 통신을 확인하고 다시 해 보세요." },
 
   // 홈에서 들어가는 카드
-  "kikakusho.homeTitle": { ja: "ひとことを企画書に", ko: "한마디를 기획서로" },
-  "kikakusho.homeHint": { ja: "アイデアをひとこと書くだけで、AIが企画書の形に整えます。", ko: "아이디어를 한마디만 쓰면, AI 가 기획서 모양으로 정리해 줘요." },
-  "kikakusho.homeOpen": { ja: "ためしてみる", ko: "써 보기" },
-  "kikakusho.homeLogin": { ja: "Googleでログインして使います（応募として記録されます）。", ko: "Google 로 로그인해서 써요 (응모로 기록돼요)." },
   "kikakusho.openInBrowser": { ja: "ブラウザで開く", ko: "브라우저로 열기" },
 } as const satisfies Record<string, LocalizedText>;

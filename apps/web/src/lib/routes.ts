@@ -17,8 +17,10 @@ export const ROUTES = {
   /** 「受け取った賞金」(데모): 받은 상금(기업이 직접 지급)과 운영사 특별상의 기록 · 받은 상금의 기업 평가 */
   wallet: "/wallet",
   share: "/share",
-  /** 한마디 → 기획서 (AI · 試験版): 운영 서버의 공개 주소(POST /v1/kikakusho)를 불러요 */
+  /** 「ひとことクエスト #01」 이벤트 소개 (홈의 바다 배너 · 앱의 단추가 여는 곳): 주최 · 이벤트 · 경품 · 참여 방법 → 「ひとことを書く」 */
   kikakusho: "/kikakusho",
+  /** 한마디 → 기획서 (AI · 試験版): Google 로그인 후 운영 서버의 공개 주소(POST /v1/kikakusho)를 불러요 */
+  kikakushoWrite: "/kikakusho/write",
   messages: "/messages",
   /** SNS 피드(F-503·F-504): 학생용 목록과 자랑 글 쓰기 */
   feed: "/feed",

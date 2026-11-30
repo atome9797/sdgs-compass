@@ -1,5 +1,5 @@
-import { KikakushoScreen } from "@/screens/KikakushoScreen";
+import { EventScreen } from "@/screens/EventScreen";
 
 export default function Page() {
-  return <KikakushoScreen />;
+  return <EventScreen />;
 }

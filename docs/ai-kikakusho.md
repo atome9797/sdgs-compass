@@ -81,6 +81,73 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 
 브라우저(CORS)에는 이 주소를 열지 않았어요. 관리자 화면을 만들 때 로그인과 함께 다시 정해요.
 
+### 웹의 「企画書にする」 버튼 (Google 로그인 · 응모 기록, 2026-11-30 추가)
+
+시험 서버 기간 동안 **Google 로 로그인한 누구나** 웹의 버튼으로 한마디를 기획서로 만들 수 있고, 만든 기획서는 **퀘스트 응모로 기록**돼요. 입상하면 그 Google 메일로 연락해요.
+
+- 화면: 웹 `/kikakusho/` (홈의 「ひとことを企画書に」 카드). 앱(APK)의 같은 카드는 이 웹 화면을 휴대폰 브라우저로 열어요 (앱 안에 Google 로그인을 넣으려면 Android 용 설정 · 서명 키가 더 필요해서요).
+- 따로 입력하는 것은 없어요. 이름은 **Google 계정의 프로필 이름 그대로**, 메일은 **입상 연락 · 상품 안내에만** 써요. 로그인은 그 탭에서만 기억해요(탭을 닫으면 사라져요).
+- 관리자 토큰은 웹에 넣지 않았어요 — 공개 저장소와 브라우저에서 그대로 보이기 때문이에요. 대신 서버가 Google 의 ID 토큰을 확인해요(서명 · 받는 쪽 = 우리 클라이언트 ID · 발급자 · 만료 · 메일 확인). `apps/api/src/kikakusho/googleAuth.ts`
+- 켜기: `ANTHROPIC_API_KEY` · `GOOGLE_CLIENT_ID` 가 있고 `KIKAKUSHO_PUBLIC=on` 일 때만. 하나라도 없으면 꺼져 있고(웹은 「いまは試験版をお休みしています。」), 서버 기록에 무엇이 빠졌는지 남겨요.
+- 기획서 형식으로만 답해요
+  - 테마는 서버가 정해요(`KIKAKUSHO_PUBLIC_THEME`, 기본은 퀘스트 #01 의 테마). 요청에서는 **한마디(300자)만** 받아요.
+  - 답은 Structured Outputs 의 6칸 JSON 으로만 오고, `normalize.ts` 가 칸마다 길이를 자르고(200자), 대상이 아니면 칸을 비워요. 한마디 안의 지시는 규칙(시스템 프롬프트)이 무시하게 해요.
+  - 복사용 글의 마지막 줄은 「この企画書は、ひとことをもとにAIが整えた下書きです。」(운영팀이 만든 것과 구별).
+- 횟수 한도 (넘으면 `429` + `Retry-After`, 본문의 `error.scope` · `error.retryAfter`)
+
+  | 한도 | 기본값 | 환경 변수 |
+  | --- | --- | --- |
+  | 같은 사람(Google 계정) · 한 시간 | 10회 | `KIKAKUSHO_PUBLIC_PER_USER_HOURLY` (1~1000) |
+  | 모두 합쳐 · 한 시간 | 60회 | `KIKAKUSHO_PUBLIC_HOURLY_LIMIT` (1~1000) |
+  | 모두 합쳐 · 하루(24시간) | 200회 | `KIKAKUSHO_PUBLIC_DAILY_LIMIT` (1~10000) |
+
+  - 하루 200회 × 한 건 약 $0.01~0.02 → **하루 최대 약 $2~4** 예요(어림). 세 한도가 다 남아 있을 때만 하나씩 써요. 횟수는 서버 프로세스의 메모리에서 세서, 다시 배포하면 처음부터 세요.
+  - 그래도 혹시 모르니 Claude Console 의 **Spend limits** 에서 이 키가 속한 워크스페이스(또는 조직)의 월 사용 한도를 걸어 두면 가장 확실해요. 이 서버만의 워크스페이스와 키를 따로 만들어 한도를 걸면 다른 용도와 섞이지 않아요 ([Workspaces](https://platform.claude.com/docs/en/manage-claude/workspaces), [Rate limits](https://platform.claude.com/docs/en/api/rate-limits)).
+- CORS: 공개 주소만 허용한 주소(`CORS_ORIGINS`)의 브라우저에 `POST` 를 열었어요. 머리말은 `Content-Type` · `Authorization` 만 받고 쿠키는 받지 않아요. 웹이 429 의 `Retry-After` 를 읽을 수 있게 열어 뒀어요.
+
+```bash
+curl https://<API 주소>/v1/kikakusho
+# {"enabled":true,"theme":"…","maxLength":300,"login":"google","googleClientId":"…apps.googleusercontent.com"}
+curl -X POST https://<API 주소>/v1/kikakusho -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"hitokoto":"…"}'
+```
+
+| 응답 | 뜻 |
+| --- | --- |
+| `200` | `kikakusho`(판정 · 이유 · 6칸 · 질문 · 경고), `plainText`(복사용, 대상일 때만), `hitokoto`(가린 뒤), `maskedInInput`, `theme`, `rulesVersion`, `recorded`(응모로 남았는지) — 모델 이름 · 토큰 수 · 메일은 싣지 않아요 |
+| `400` · `413` | 본문이 JSON 이 아니거나, 한마디가 비었거나 300자를 넘거나, 본문이 4KB 를 넘을 때 (횟수를 쓰지 않아요) |
+| `401` | 로그인하지 않았거나 ID 토큰이 틀리거나 지났을 때 (`error.code` = `login_required`, `error.reason` = `missing` · `invalid` · `expired` · `unverified_email`) |
+| `429` | 횟수 한도. `error.scope` = `user` · `hourly` · `daily` |
+| `502` | Claude API 가 실패했거나 답을 쓸 수 없을 때 (응모로 남기지 않아요) |
+| `503` | 꺼져 있을 때 |
+
+웹의 API 주소는 빌드할 때 `NEXT_PUBLIC_API_URL` 로 바꿀 수 있어요(없으면 Render). Google 클라이언트 ID 는 웹이 `GET /v1/kikakusho` 에서 받아서, 웹을 다시 빌드할 필요가 없어요.
+
+#### Google 로그인 준비 (한 번만, Google Cloud Console)
+
+1. [Google Cloud Console](https://console.cloud.google.com/) 에서 프로젝트를 하나 만들어요.
+2. **Google Auth Platform** 을 열고 **Branding** 에 앱 이름(예: 「SDGsコンパス」)과 지원 메일을 넣어요. **Audience** 는 **External**. 게시 상태는 **Testing** 그대로 둬도 돼요 — 이름 · 메일 · 프로필만 쓰는 Sign in with Google 은 테스트 사용자 목록에 없는 사람도 경고 없이 로그인할 수 있어요 ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+3. **Clients → Create client → Web application**. **Authorized JavaScript origins** 에 `https://atome9797.github.io` (내 컴퓨터에서 시험할 때는 `http://localhost:3000` 도). 리디렉션 주소는 필요 없어요.
+4. 만들어진 **클라이언트 ID**(`…apps.googleusercontent.com`)를 Render 의 환경 변수 `GOOGLE_CLIENT_ID` 에 넣고, `KIKAKUSHO_PUBLIC=on` 으로 다시 배포해요. 클라이언트 ID 는 비밀값이 아니에요(웹 화면에 그대로 실려요). **클라이언트 보안 비밀(client secret)은 쓰지 않아요.**
+
+#### 응모 기록 (db/quest.sql)
+
+- `quest.entrants`: Google 계정(sub) · 메일 · 프로필 이름. 기획서를 한 번이라도 만든 사람만(로그인만 한 사람은 남기지 않아요).
+- `quest.entries`: 버튼을 누를 때마다 한 건 — 테마 · 한마디(연락처를 가린 뒤) · 판정 · 6칸(JSON) · 복사용 글 · 규칙 버전 · 시각. 같은 사람이 고쳐 쓰면 여러 건이에요.
+- 서버의 DB 세션은 읽기 전용이고, 응모를 남길 때만 `BEGIN READ WRITE` 로 써요. 표는 배포 때 `db:setup`(`DB_AUTO_SETUP=1`)이 만들어요(몇 번을 올려도 같아요).
+- 응모 기간(12/3 23:59 JST) 뒤에 만든 것은 버튼이 그대로 기록하지만, 선정할 때 날짜로 걸러요. 기록은 **2027-01-31 까지** 지워요.
+
+Neon 의 SQL Editor 에서 보기 (선정용):
+
+```sql
+SELECT e.created_at AT TIME ZONE 'Asia/Tokyo' AS jst, p.display_name, p.email, e.eligibility, e.hitokoto, e.plain_text
+  FROM quest.entries e JOIN quest.entrants p ON p.id = e.entrant_id
+ WHERE e.created_at < '2026-12-04 00:00+09'
+ ORDER BY e.created_at;
+```
+
+지울 때: 한 사람은 `DELETE FROM quest.entrants WHERE email = '…';`(그 사람의 응모도 함께 지워져요), 모두는 `DROP SCHEMA quest CASCADE;` (SQL Editor 는 읽기 전용 세션이 아니에요).
+
 ## 환경 변수
 
 | 이름 | 필요할 때 | 기본값 | 설명 |
@@ -90,6 +157,12 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 | `KIKAKUSHO_MODEL` | | `claude-sonnet-5-5` | `claude-` 로 시작하는 모델 ID |
 | `KIKAKUSHO_EFFORT` | | `medium` | `low` · `medium` · `high` ([effort](https://platform.claude.com/docs/en/build-with-claude/effort)) |
 | `KIKAKUSHO_HOURLY_LIMIT` | | `60` | 관리자 주소가 한 시간에 AI 를 부르는 최대 횟수 (1~1000) |
+| `KIKAKUSHO_PUBLIC` | 버튼을 켤 때 | `off` | `on` 이면 웹의 공개 주소(`/v1/kikakusho`)를 켜요 (`GOOGLE_CLIENT_ID` 도 필요) |
+| `GOOGLE_CLIENT_ID` | 버튼을 켤 때 | — | Google 로그인의 웹 클라이언트 ID (`…apps.googleusercontent.com`, 공개값) |
+| `KIKAKUSHO_PUBLIC_THEME` | | 퀘스트 #01 의 테마 | 공개 주소가 쓰는 테마 (한 줄, 100자 이하) |
+| `KIKAKUSHO_PUBLIC_PER_USER_HOURLY` | | `10` | 같은 사람(Google 계정)이 한 시간에 (1~1000) |
+| `KIKAKUSHO_PUBLIC_HOURLY_LIMIT` | | `60` | 모두 합쳐 한 시간에 (1~1000) |
+| `KIKAKUSHO_PUBLIC_DAILY_LIMIT` | | `200` | 모두 합쳐 하루에 — 하루 비용의 상한 (1~10000) |
 
 ## 모델과 비용 (2026-11-30 에 공식 문서로 확인)
 
@@ -103,7 +176,10 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 - AI 에는 **테마와 한마디만** 보내요. 메일 · URL · @계정 · 전화번호는 보내기 전에 가려요.
 - 서버 기록에는 한마디와 결과를 남기지 않아요. 판정 · 경고 · 모델 · 토큰 수 · 걸린 시간만 남겨요.
 - 관리자 주소는 토큰이 있어야 하고(해시끼리 비교), 한 시간에 부를 수 있는 횟수가 정해져 있어요.
-- 결과를 저장하지 않아요. 응모 기록은 지금처럼 운영팀의 시트에 남겨요.
+- 공개 주소(버튼)는 Google 로그인한 사람만 쓰고, 사람 · 한 시간 · 하루 횟수를 세요. 서버 기록(로그)에는 이름 · 메일 · 한마디를 남기지 않아요.
+- 로그인 전에 「ログインすると、Googleアカウントの名前とメールアドレスを、入賞のご連絡と賞品のご案内のためだけに使います。ボタンを押したひとことと企画書は、クエストの応募として記録します（受付期間内のものが対象。2027年1月末までに消します）。」와 「ボタンを押すと、入力した文がAI（米国Anthropic社のClaude）に送られます。名前・連絡先・学校名などは書かないでください。」를 보여 줘요.
+- 이름 · 메일 · 응모는 Neon(DB)에 남아요. 모집 요강 · 응모 규약에도 웹 응모 경로와 이 쓰임새를 적어요 (전문가 확인: 아래 「전문가에게 확인할 것」).
+- 명령줄 · 관리자 주소로 만든 결과는 저장하지 않아요(그 응모 기록은 지금처럼 운영팀의 시트). 웹의 버튼으로 만든 것만 `quest` 스키마에 응모로 남아요.
 
 ## 시험
 
@@ -126,3 +202,5 @@ npm test -w @sdgs-compass/api      # API 키 · 네트워크 없이 돌아요
 
 - 응모 문장을 외부 AI 서비스(Claude API)에 보내는 것을 모집 요강 · 이용 약관에 어디까지 적을지 (지금 모집 요강에는 「運営は…生成AIを使います」와 「個人情報は入力しません」이 있어요).
 - 그 서비스의 데이터 보관 · 처리 조건 (운영 전에 Anthropic 의 약관과 데이터 정책을 확인해요).
+- (웹의 버튼 · Google 로그인) 이름 · 메일을 모으는 것의 이용 목적 통지 · 공표(개인정보보호법), 보관 기간(2027-01-31 까지)과 지워 달라는 요청을 받는 방법, DB(Neon)와 AI(Anthropic, 미국)가 해외에 있다는 것을 어떻게 알릴지.
+- 퀘스트 기간 중에 응모 경로(웹의 버튼)를 더하는 것: 모집 요강 · 응모 규약을 고치고 알리는 방법, 기존 SNS 응모자와의 공평성.

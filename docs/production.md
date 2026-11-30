@@ -33,6 +33,8 @@
 | `GET /v1/challenges?limit=20&offset=0` | 공개된 과제 목록 (모집 중 → 심사 중 → 종료, 마감이 가까운 순) | `200 {"items":[Challenge…],"limit":20,"offset":0,"hasMore":false}` |
 | `GET /v1/challenges/:id` | 공개된 과제 하나 | `200 Challenge` · `404` · `400`(UUID 가 아닐 때) |
 | `POST /v1/admin/kikakusho` | (관리자) 한마디 → 기획서. `Authorization: Bearer <ADMIN_API_TOKEN>`, 본문 `{"hitokoto","theme"}` | `200` · `400` · `401` · `413` · `429` · `502` · `503`(설정 없음) |
+| `GET /v1/kikakusho` | (공개) 웹의 버튼을 쓸 수 있는지 · 테마 · Google 클라이언트 ID | `200` |
+| `POST /v1/kikakusho` | (공개) 한마디 → 기획서 + 퀘스트 응모 기록. `Authorization: Bearer <Google ID 토큰>`, 본문 `{"hitokoto"}`, 테마는 서버가 정해요. 사람 · 한 시간 · 하루 횟수 한도 | `200` · `400` · `401` · `413` · `429` · `502` · `503`(꺼짐) |
 
 - `limit` 은 1~50, `offset` 은 0~10000 이에요. 벗어나면 `400` 이에요.
 - 오류는 `{"error":{"code":"…","message":"…"}}` 모양이에요. `code` 는 `invalid_request` · `not_found` · `unavailable` · `internal` 이고, 관리자 주소에는 `unauthorized` · `rate_limited` · `upstream_error` 가 더 있어요.
@@ -145,6 +147,7 @@ Render 의 무료 Postgres 는 만든 지 30일 뒤에 만료돼서 쓰지 않�
 | `DATABASE_URL` | Neon 의 **직접 연결** 주소 | 비밀값. Render 대시보드에서만 넣어요. Neon 의 Connect 창에서 Connection pooling 을 끄면 나오는, 호스트 이름에 `-pooler` 가 없는 주소예요 |
 | `DB_AUTO_SETUP` | `1` | 처음 한 번 표를 만들어요. 이미 있으면 아무것도 하지 않아서 그대로 둬도 되고, 지워도 돼요 |
 | `ANTHROPIC_API_KEY` · `ADMIN_API_TOKEN` | (선택) | 관리자 주소 `POST /v1/admin/kikakusho` 를 켤 때만 ([ai-kikakusho.md](ai-kikakusho.md)) |
+| `KIKAKUSHO_PUBLIC` · `GOOGLE_CLIENT_ID` (+ `KIKAKUSHO_PUBLIC_*`) | (선택) | `on` 이고 Google 클라이언트 ID 가 있으면 웹의 버튼이 부르는 공개 주소 `POST /v1/kikakusho` 를 켜요 (`ANTHROPIC_API_KEY` 도 필요). 응모는 `quest` 스키마(db/quest.sql)에 남아요 ([ai-kikakusho.md](ai-kikakusho.md)) |
 
 **직접 연결 주소를 쓰는 까닭**: 서버는 연결마다 `SET` 으로 읽기 전용 · 시간 제한을 걸어요. Neon 의 풀러(`-pooler`) 주소는 트랜잭션마다 실제 연결을 바꿔서 `SET` 이 유지되지 않아요. 이 서버는 연결을 5개까지만 열어서 직접 연결로 충분해요.
 

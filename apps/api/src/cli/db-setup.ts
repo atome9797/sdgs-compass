@@ -1,4 +1,4 @@
-// DATABASE_URL 의 DB 를 처음 한 번 준비하는 명령이에요 (표가 이미 있으면 아무것도 하지 않아요).
+// DATABASE_URL 의 DB 를 준비하는 명령이에요 (본 표가 이미 있으면 퀘스트 응모 기록 표만 확인해요).
 //
 //   npm run db:setup -w @sdgs-compass/api
 //
@@ -11,6 +11,7 @@ import { setupDatabase } from "../dbSetup";
 
 const SCHEMA = new URL("../../../../db/schema.sql", import.meta.url);
 const SEED = new URL("../../../../db/seed.sql", import.meta.url);
+const QUEST = new URL("../../../../db/quest.sql", import.meta.url);
 
 async function main(): Promise<number> {
   const url = (process.env.DATABASE_URL ?? "").trim();
@@ -22,8 +23,12 @@ async function main(): Promise<number> {
   const client = new pg.Client({ connectionString: url, application_name: "sdgs-compass-setup", connectionTimeoutMillis: 30_000 });
   try {
     await client.connect();
-    const result = await setupDatabase(client, { schema: readFileSync(SCHEMA, "utf8"), seed: readFileSync(SEED, "utf8") });
-    console.log(result === "created" ? "DB 를 준비했어요: db/schema.sql 과 db/seed.sql 을 올렸어요" : "DB 는 이미 준비돼 있어요: 아무것도 바꾸지 않았어요");
+    const result = await setupDatabase(client, { schema: readFileSync(SCHEMA, "utf8"), seed: readFileSync(SEED, "utf8"), quest: readFileSync(QUEST, "utf8") });
+    console.log(
+      result === "created"
+        ? "DB 를 준비했어요: db/schema.sql · db/seed.sql · db/quest.sql 을 올렸어요"
+        : "DB 는 이미 준비돼 있어요: 퀘스트 응모 기록 표(db/quest.sql)만 확인했어요",
+    );
     return 0;
   } catch (error) {
     // 오류 문장에는 접속 주소가 들어가지 않아요 (이름과 메시지만)

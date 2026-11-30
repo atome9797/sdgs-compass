@@ -1,9 +1,14 @@
 // HTTP 층. 요청을 확인하고 repo 를 불러 JSON 으로 답해요. DB·환경 변수는 여기서 직접 만지지 않아요(시험에서 바꿔 끼울 수 있게).
 import { createHash, timingSafeEqual } from "node:crypto";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import type { PublicLimits } from "./kikakusho/config";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
+import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
+import { renderPlainText } from "./kikakusho/render";
+import { MAX_HITOKOTO_LENGTH, SELF_AI_NOTE } from "./kikakusho/rules";
+import type { EntryStore } from "./questEntries";
 import type { ApiRepo } from "./repo";
 
 /** 한마디 → 기획서 AI (관리자 전용). 없으면 그 주소는 503 이에요 */
@@ -17,6 +22,23 @@ export interface KikakushoDeps {
   readonly now?: () => number;
 }
 
+/** 웹의 「企画書にする」 버튼: Google 로그인한 사람이면 누구나 불러요. 없으면 꺼져 있어요(503) */
+export interface KikakushoPublicDeps {
+  readonly model: KikakushoModel;
+  /** 이 테마로만 만들어요 (요청에서 받지 않아요) */
+  readonly theme: string;
+  /** 비용이 새지 않게 세는 횟수 */
+  readonly limits: PublicLimits;
+  /** Google 로그인의 ID 토큰을 확인해요 */
+  readonly verifier: GoogleVerifier;
+  /** 웹이 Google 로그인 버튼을 그릴 때 쓰는 클라이언트 ID (공개값) */
+  readonly googleClientId: string;
+  /** 응모 기록 (한마디 · 기획서 + 이름 · 메일) */
+  readonly entries: EntryStore;
+  /** 시험에서 시계를 바꿔 끼워요 */
+  readonly now?: () => number;
+}
+
 export interface AppDeps {
   readonly repo: ApiRepo;
   /** 브라우저에서 이 API 를 불러도 되는 주소(Origin). config.ts 의 corsOrigins */
@@ -24,6 +46,7 @@ export interface AppDeps {
   /** 한 줄 기록. 주소의 ?뒤(질의)와 IP 는 남기지 않아요 */
   readonly log?: (entry: Readonly<Record<string, unknown>>) => void;
   readonly kikakusho?: KikakushoDeps;
+  readonly kikakushoPublic?: KikakushoPublicDeps;
 }
 
 export const MAX_PAGE_SIZE = 50;
@@ -33,11 +56,19 @@ export const MAX_OFFSET = 10_000;
 
 /** 한마디 요청의 본문은 작아요 (한마디 300자 + 테마 100자) */
 export const MAX_KIKAKUSHO_BODY_BYTES = 8 * 1024;
+/** 공개 주소는 한마디(300자)만 받아요 */
+export const MAX_PUBLIC_KIKAKUSHO_BODY_BYTES = 4 * 1024;
+/** 앱 · 웹의 버튼이 부르는 공개 주소 */
+export const PUBLIC_KIKAKUSHO_PATH = "/v1/kikakusho";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
-type ErrorCode = "invalid_request" | "not_found" | "unavailable" | "internal" | "unauthorized" | "rate_limited" | "upstream_error";
+type ErrorCode = "invalid_request" | "not_found" | "unavailable" | "internal" | "unauthorized" | "login_required" | "rate_limited" | "upstream_error";
+
+/** 공개 주소에서 어느 한도에 걸렸는지 (웹이 알맞은 안내를 골라요) */
+export type LimitScope = "user" | "hourly" | "daily";
 
 function errorBody(code: ErrorCode, message: string) {
   return { error: { code, message } };
@@ -53,22 +84,79 @@ function bearerMatches(header: string | undefined, token: string): boolean {
   return timingSafeEqual(given, expected);
 }
 
-/** 한 시간 단위로 세는 단순한 제한. 0 이면 통과, 아니면 다시 해도 되는 때까지의 초 */
-function createHourlyLimiter(limit: number, now: () => number) {
+/** 정해진 길이(windowMs)마다 다시 세는 단순한 제한. wait() 가 0 이면 하나 더 쓸 수 있고, 아니면 다시 해도 되는 때까지의 초 */
+function createWindowLimiter(limit: number, windowMs: number, now: () => number) {
   let windowStart = now();
   let used = 0;
+  const roll = (t: number) => {
+    if (t - windowStart >= windowMs) {
+      windowStart = t;
+      used = 0;
+    }
+  };
+  return {
+    wait(): number {
+      const t = now();
+      roll(t);
+      return used >= limit ? Math.max(1, Math.ceil((windowStart + windowMs - t) / 1000)) : 0;
+    },
+    take(): void {
+      roll(now());
+      used += 1;
+    },
+  };
+}
+
+/** 한 시간 단위로 세는 단순한 제한. 0 이면 통과(하나 씀), 아니면 다시 해도 되는 때까지의 초 */
+function createHourlyLimiter(limit: number, now: () => number) {
+  const window = createWindowLimiter(limit, HOUR_MS, now);
   return {
     take(): number {
-      const t = now();
-      if (t - windowStart >= HOUR_MS) {
-        windowStart = t;
-        used = 0;
-      }
-      if (used >= limit) return Math.max(1, Math.ceil((windowStart + HOUR_MS - t) / 1000));
-      used += 1;
+      const wait = window.wait();
+      if (wait > 0) return wait;
+      window.take();
       return 0;
     },
   };
+}
+
+/** 열쇠(IP)마다 따로 세는 제한. 끝난 창은 지워서 메모리가 끝없이 늘지 않게 해요 */
+function createKeyedLimiter(limit: number, windowMs: number, now: () => number, maxKeys = 10_000) {
+  const windows = new Map<string, { start: number; used: number }>();
+  return {
+    wait(key: string): number {
+      const t = now();
+      const w = windows.get(key);
+      if (w === undefined || t - w.start >= windowMs) return 0;
+      return w.used >= limit ? Math.max(1, Math.ceil((w.start + windowMs - t) / 1000)) : 0;
+    },
+    take(key: string): void {
+      const t = now();
+      let w = windows.get(key);
+      if (w === undefined || t - w.start >= windowMs) {
+        if (windows.size >= maxKeys) {
+          for (const [k, old] of windows) if (t - old.start >= windowMs) windows.delete(k);
+          // 그래도 가득하면 처음부터 세요 (모두 합친 한도가 비용의 상한을 지켜요)
+          if (windows.size >= maxKeys) windows.clear();
+        }
+        w = { start: t, used: 0 };
+        windows.set(key, w);
+      }
+      w.used += 1;
+    },
+  };
+}
+
+/** 본문을 JSON 객체로 읽어요. 아니면 400 응답 */
+async function readJsonObject(c: Context): Promise<Record<string, unknown> | Response> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json(errorBody("invalid_request", "body must be JSON"), 400);
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return c.json(errorBody("invalid_request", "body must be a JSON object"), 400);
+  return body as Record<string, unknown>;
 }
 
 /** "20" → 20. 숫자가 아니거나 범위를 벗어나면 null */
@@ -95,13 +183,16 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   // 허용한 주소의 브라우저만 읽을 수 있어요. 목록에 없으면 CORS 머리말을 붙이지 않아요(브라우저가 막아요).
-  // 브라우저에는 읽기(GET)만 열어서 쿠키·인증 머리말은 허용하지 않아요.
-  // (관리자용 POST /v1/admin/kikakusho 는 브라우저가 아닌 곳 — 명령줄 · 서버 — 에서 부르는 주소라 CORS 를 열지 않아요)
+  // 브라우저에는 읽기(GET)와, 웹의 「企画書にする」 버튼이 부르는 공개 주소의 POST 만 열어요.
+  // 머리말은 Content-Type 과 Authorization(Google 로그인의 ID 토큰)만 받고, 쿠키는 받지 않아요.
+  // (관리자용 POST /v1/admin/kikakusho 는 브라우저가 아닌 곳 — 명령줄 · 서버 — 에서 부르는 주소라 POST 를 열지 않아요)
   app.use(
     cors({
       origin: (origin) => (corsOrigins.includes(origin) ? origin : null),
-      allowMethods: ["GET", "HEAD", "OPTIONS"],
-      allowHeaders: [],
+      allowMethods: (_origin, c) => (c.req.path === PUBLIC_KIKAKUSHO_PATH ? ["GET", "POST", "OPTIONS"] : ["GET", "HEAD", "OPTIONS"]),
+      allowHeaders: ["Content-Type", "Authorization"],
+      // 횟수 한도(429)의 「다시 해도 되는 때」를 웹이 읽을 수 있게 (기본으로는 브라우저가 이 머리말을 가려요)
+      exposeHeaders: ["Retry-After"],
       maxAge: 600,
       credentials: false,
     }),
@@ -153,16 +244,11 @@ export function createApp(deps: AppDeps): Hono {
         return c.json(errorBody("unauthorized", "a valid admin token is required"), 401);
       }
 
-      let body: unknown;
-      try {
-        body = await c.req.json();
-      } catch {
-        return c.json(errorBody("invalid_request", "body must be JSON"), 400);
-      }
-      if (typeof body !== "object" || body === null || Array.isArray(body)) return c.json(errorBody("invalid_request", "body must be a JSON object"), 400);
+      const body = await readJsonObject(c);
+      if (body instanceof Response) return body;
       let request;
       try {
-        request = checkKikakushoRequest(body as { hitokoto?: unknown; theme?: unknown });
+        request = checkKikakushoRequest(body);
       } catch (error) {
         if (error instanceof KikakushoInputError) return c.json(errorBody("invalid_request", error.message), 400);
         throw error;
@@ -197,6 +283,126 @@ export function createApp(deps: AppDeps): Hono {
         }
         throw error;
       }
+    },
+  );
+
+  // 한마디 → 기획서 (공개: 웹의 「企画書にする」 버튼). Google 로그인한 사람이면 누구나 부르니까
+  // - Google 의 ID 토큰(Authorization: Bearer)을 확인하고, 이름(프로필 이름 그대로) · 메일만 써요. 그 밖의 것은 받지 않아요
+  // - 테마는 서버가 정하고 한마디(300자)만 받아요 → AI 에 가는 글은 「테마 + 한마디」뿐
+  // - 답은 Structured Outputs 의 6칸 모양으로만 와요 (normalize 가 칸 길이를 자르고, 대상이 아니면 칸을 비워요)
+  // - 같은 사람 · 한 시간 · 하루 횟수를 세서, 하루 비용의 상한을 지켜요
+  // - 만든 기획서는 퀘스트 응모로 남겨요 (db/quest.sql). 서버 기록에는 한마디 · 결과 · 이름 · 메일을 남기지 않아요
+  const open = deps.kikakushoPublic;
+  const openNow = open?.now ?? Date.now;
+  const openLimiters = open
+    ? {
+        user: createKeyedLimiter(open.limits.perUserHourly, HOUR_MS, openNow),
+        hourly: createWindowLimiter(open.limits.hourly, HOUR_MS, openNow),
+        daily: createWindowLimiter(open.limits.daily, DAY_MS, openNow),
+      }
+    : null;
+
+  // 지금 버튼을 쓸 수 있는지 · 테마 · Google 로그인 버튼에 쓸 클라이언트 ID (AI 를 부르지 않아요)
+  app.get(PUBLIC_KIKAKUSHO_PATH, (c) =>
+    c.json({ enabled: open !== undefined, theme: open?.theme ?? null, maxLength: MAX_HITOKOTO_LENGTH, login: "google", googleClientId: open?.googleClientId ?? null }),
+  );
+
+  app.post(
+    PUBLIC_KIKAKUSHO_PATH,
+    bodyLimit({ maxSize: MAX_PUBLIC_KIKAKUSHO_BODY_BYTES, onError: (c) => c.json(errorBody("invalid_request", "request body is too large"), 413) }),
+    async (c) => {
+      if (!open || !openLimiters) return c.json(errorBody("unavailable", "kikakusho is turned off"), 503);
+
+      // 로그인 확인 (본문을 읽기 전에)
+      let user: GoogleUser;
+      try {
+        user = await open.verifier.verify(bearerToken(c.req.header("Authorization")) ?? "");
+      } catch (error) {
+        if (!(error instanceof GoogleAuthError)) throw error;
+        c.header("WWW-Authenticate", 'Bearer realm="kikakusho"');
+        return c.json({ error: { code: "login_required", message: "sign in with Google first", reason: error.reason } }, 401);
+      }
+
+      const body = await readJsonObject(c);
+      if (body instanceof Response) return body;
+      let request;
+      try {
+        // 테마는 요청에서 받지 않아요
+        request = checkKikakushoRequest({ hitokoto: body.hitokoto, theme: open.theme });
+      } catch (error) {
+        if (error instanceof KikakushoInputError) return c.json(errorBody("invalid_request", error.message), 400);
+        throw error;
+      }
+
+      // 셋 다 남아 있을 때만 하나씩 써요 (한 곳에서 막히면 다른 곳의 횟수는 줄지 않아요)
+      const checks: readonly (readonly [LimitScope, number])[] = [
+        ["user", openLimiters.user.wait(user.sub)],
+        ["hourly", openLimiters.hourly.wait()],
+        ["daily", openLimiters.daily.wait()],
+      ];
+      const blocked = checks.find(([, wait]) => wait > 0);
+      if (blocked) {
+        const [scope, wait] = blocked;
+        log({ at: new Date().toISOString(), msg: "kikakusho_public_limited", scope });
+        c.header("Retry-After", String(wait));
+        return c.json({ error: { code: "rate_limited", message: "too many requests; try again later", scope, retryAfter: wait } }, 429);
+      }
+      openLimiters.user.take(user.sub);
+      openLimiters.hourly.take();
+      openLimiters.daily.take();
+
+      const started = Date.now();
+      let result;
+      try {
+        result = await generateKikakusho(request, open.model);
+      } catch (error) {
+        if (error instanceof KikakushoModelError || error instanceof KikakushoUpstreamError) {
+          log({ at: new Date().toISOString(), level: "error", msg: "kikakusho_public failed", error: error.name, upstreamStatus: error instanceof KikakushoUpstreamError ? error.status : null });
+          return c.json(errorBody("upstream_error", "the AI could not make a kikakusho; try again later"), 502);
+        }
+        throw error;
+      }
+
+      const k = result.kikakusho;
+      const plainText = renderPlainText(result.hitokoto, k, SELF_AI_NOTE);
+      // 응모로 남겨요. 남기지 못해도 기획서는 돌려주고, 웹이 「記録できませんでした」를 알려요
+      let recorded = true;
+      try {
+        await open.entries.save({ entrant: user, theme: open.theme, hitokoto: result.hitokoto, kikakusho: k, plainText, rulesVersion: result.rulesVersion });
+      } catch (error) {
+        recorded = false;
+        log({ at: new Date().toISOString(), level: "error", msg: "quest entry save failed", error: error instanceof Error ? error.name : "unknown" });
+      }
+
+      log({
+        at: new Date(started).toISOString(),
+        msg: "kikakusho_public",
+        eligibility: k.eligibility,
+        warnings: k.warnings,
+        recorded,
+        model: result.model,
+        rulesVersion: result.rulesVersion,
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        cacheReadTokens: result.usage.cacheReadTokens,
+        ms: Date.now() - started,
+      });
+      return c.json({
+        kikakusho: {
+          eligibility: k.eligibility,
+          // AI 가 답하지 않았을 때의 이유(운영팀에게 하는 말)는 싣지 않아요 — 웹이 알맞은 안내를 보여요
+          reason: k.warnings.includes("refused") ? "" : k.reason,
+          fields: k.fields,
+          questions: k.questions,
+          warnings: k.warnings,
+        },
+        hitokoto: result.hitokoto,
+        maskedInInput: result.maskedInInput,
+        plainText,
+        theme: open.theme,
+        rulesVersion: result.rulesVersion,
+        recorded,
+      });
     },
   );
 

@@ -17,6 +17,8 @@ export const ROUTES = {
   /** 「受け取った賞金」(데모): 받은 상금(기업이 직접 지급)과 운영사 특별상의 기록 · 받은 상금의 기업 평가 */
   wallet: "/wallet",
   share: "/share",
+  /** 한마디 → 기획서 (AI · 試験版): 운영 서버의 공개 주소(POST /v1/kikakusho)를 불러요 */
+  kikakusho: "/kikakusho",
   messages: "/messages",
   /** SNS 피드(F-503·F-504): 학생용 목록과 자랑 글 쓰기 */
   feed: "/feed",

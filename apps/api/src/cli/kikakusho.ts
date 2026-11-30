@@ -13,10 +13,8 @@ import { ConfigError } from "../config";
 import { loadKikakushoConfig } from "../kikakusho/config";
 import { type KikakushoResult, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, createClaudeModel, generateKikakusho } from "../kikakusho/generate";
 import type { KikakushoWarning } from "../kikakusho/normalize";
-import type { Eligibility } from "../kikakusho/rules";
-
-/** 퀘스트 #01 의 테마. 다른 퀘스트에서는 --theme 로 바꿔요 */
-export const DEFAULT_THEME = "身のまわりのプラスチックごみを、1つ減らすアイデア";
+// 퀘스트 #01 의 테마. 다른 퀘스트에서는 --theme 로 바꿔요
+import { DEFAULT_THEME, type Eligibility } from "../kikakusho/rules";
 
 const USAGE = `使い方:
   npm run kikakusho -- "ひとこと"

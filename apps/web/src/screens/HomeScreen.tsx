@@ -1,6 +1,6 @@
 "use client";
 
-// SCR-01 메인 홈: 인사 · 의뢰 창(#37, 기업 NPC 의 부탁) · 검색 · 협력 단체 배너(저절로 넘어가는 광고 배너) · SDGs 17 타일(목표별 모집 중 과제 수) · 추천 · 마감 임박 · 참여 실적
+// SCR-01 메인 홈: 인사 · 의뢰 창(#37, 기업 NPC 의 부탁) · 검색 · 한마디 → 기획서(AI · 試験版) · 협력 단체 배너(저절로 넘어가는 광고 배너) · SDGs 17 타일(목표별 모집 중 과제 수) · 추천 · 마감 임박 · 참여 실적
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
@@ -9,7 +9,7 @@ import { ChallengeCard, ChallengeRow } from "@/components/ChallengeCard";
 import { MapDecor } from "@/components/MapDecor";
 import { PartnerSwiper } from "@/components/PartnerSwiper";
 import { SdgMiniRow, SdgTileGrid } from "@/components/sdg";
-import { Button, Empty, Section } from "@/components/ui";
+import { Button, ButtonLink, Empty, Section, Tag } from "@/components/ui";
 import { buildHref, challengeHref, ROUTES, searchHref } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 
@@ -80,6 +80,13 @@ export function HomeScreen() {
           <span aria-hidden="true">🔎</span>
         </Button>
       </form>
+
+      {/* 한마디 → 기획서 (AI · 試験版) */}
+      <Section title={t("kikakusho.homeTitle")} hint={t("kikakusho.homeHint")} action={<Tag tone="info">{t("kikakusho.badge")}</Tag>}>
+        <ButtonLink href={buildHref(ROUTES.kikakusho)} variant="secondary" block>
+          {t("kikakusho.homeOpen")}
+        </ButtonLink>
+      </Section>
 
       {vm.partners.length > 0 ? (
         <Section title={t("home.partnersTitle")} hint={t("home.partnersHint")}>

@@ -1094,3 +1094,14 @@ a.chip { text-decoration: none; }
 .news--ad.fcard { margin: 8px 10px; background: #FFFDF6; border: 3px double var(--news-ink); border-left-width: 3px; }
 .news--ad .news__kicker { color: #5A4100; background: #F3D98B; }
 .news--ad .news__headline { font-size: 18px; }
+
+/* 한마디 → 기획서 (AI · 試験版) */
+.kikakusho-result:focus { outline: none; }
+.kikakusho-fields dd { line-height: 1.6; }
+.kikakusho-added { color: var(--text-muted); }
+.kikakusho-added .tag { margin: 0 4px; vertical-align: 1px; }
+.kikakusho-questions { list-style: disc; padding-left: 20px; font-size: var(--fs-sm); line-height: 1.6; }
+.kikakusho-google { min-height: 44px; display: flex; justify-content: center; }
+.kikakusho-google:empty { min-height: 0; }
+.kikakusho-account { padding: 4px 2px; }
+.kikakusho-account .link-more { background: none; border: 0; padding: 0; min-height: var(--tap); }

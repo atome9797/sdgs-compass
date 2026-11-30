@@ -1,0 +1,271 @@
+import { describe, expect, it } from "vitest";
+import { type KikakushoPublicDeps, MAX_PUBLIC_KIKAKUSHO_BODY_BYTES, PUBLIC_KIKAKUSHO_PATH, createApp } from "./app";
+import type { PublicLimits } from "./kikakusho/config";
+import { type KikakushoModel, KikakushoUpstreamError, type ModelResult } from "./kikakusho/generate";
+import { GoogleAuthError, type GoogleUser, type GoogleVerifier } from "./kikakusho/googleAuth";
+import { EXAMPLE_OK, SELF_AI_NOTE } from "./kikakusho/rules";
+import { createMemoryEntryStore } from "./questEntries";
+import { createMemoryRepo } from "./repo";
+
+// 한마디 · 사람 · 메일 · 토큰은 모두 가짜 값이에요
+const THEME = "身のまわりのプラスチックごみを、1つ減らすアイデア";
+const HITOKOTO = "コンビニでレジ袋をことわる人に、スタンプを1つあげる";
+const ORIGIN = "https://app.example";
+const CLIENT_ID = "1234567890-abcdefghij.apps.googleusercontent.com";
+const USAGE = { inputTokens: 2100, outputTokens: 420, cacheReadTokens: 1900, cacheWriteTokens: 0 };
+const USERS: Readonly<Record<string, GoogleUser>> = {
+  "token-a": { sub: "sub-a", email: "a@example.com", name: "テスト 一郎" },
+  "token-b": { sub: "sub-b", email: "b@example.com", name: "テスト 二郎" },
+  "token-c": { sub: "sub-c", email: "c@example.com", name: "テスト 三郎" },
+};
+
+/** 가짜 확인: 정해 둔 토큰만 통과, "expired" 는 만료 */
+const verifier: GoogleVerifier = {
+  async verify(token) {
+    if (token === "") throw new GoogleAuthError("missing");
+    if (token === "expired") throw new GoogleAuthError("expired");
+    const user = USERS[token];
+    if (!user) throw new GoogleAuthError("invalid");
+    return user;
+  },
+};
+
+function setup(options: { model?: KikakushoModel; limits?: Partial<PublicLimits>; configured?: boolean; failingStore?: boolean; now?: () => number } = {}) {
+  const logs: Record<string, unknown>[] = [];
+  const prompts: { system: string; user: string }[] = [];
+  const model: KikakushoModel = options.model ?? {
+    async generate(prompt): Promise<ModelResult> {
+      prompts.push(prompt);
+      return { output: JSON.parse(JSON.stringify(EXAMPLE_OK)), stopReason: "end_turn", model: "claude-test", usage: USAGE };
+    },
+  };
+  const store = createMemoryEntryStore({ failing: options.failingStore });
+  const limits: PublicLimits = { perUserHourly: 10, hourly: 60, daily: 200, ...options.limits };
+  const kikakushoPublic: KikakushoPublicDeps | undefined =
+    options.configured === false ? undefined : { model, theme: THEME, limits, verifier, googleClientId: CLIENT_ID, entries: store, now: options.now };
+  const app = createApp({ repo: createMemoryRepo([]), corsOrigins: [ORIGIN], log: (entry) => logs.push({ ...entry }), kikakushoPublic });
+  return { app, logs, prompts, store };
+}
+
+type App = ReturnType<typeof setup>["app"];
+
+function post(app: App, body: unknown, options: { token?: string | null; raw?: string; origin?: string } = {}) {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = options.token === undefined ? "token-a" : options.token;
+  if (token !== null) headers.Authorization = `Bearer ${token}`;
+  if (options.origin) headers.Origin = options.origin;
+  return app.request(PUBLIC_KIKAKUSHO_PATH, { method: "POST", headers, body: options.raw ?? JSON.stringify(body) });
+}
+
+async function errorOf(res: Response) {
+  return ((await res.json()) as { error: { code: string; scope?: string; retryAfter?: number; reason?: string } }).error;
+}
+
+describe("GET /v1/kikakusho", () => {
+  it("켜져 있으면 테마 · 글자 수 · Google 로그인의 클라이언트 ID, 꺼져 있으면 enabled: false", async () => {
+    const on = await setup().app.request(PUBLIC_KIKAKUSHO_PATH);
+    expect(on.status).toBe(200);
+    expect(await on.json()).toEqual({ enabled: true, theme: THEME, maxLength: 300, login: "google", googleClientId: CLIENT_ID });
+
+    const off = await setup({ configured: false }).app.request(PUBLIC_KIKAKUSHO_PATH);
+    expect(await off.json()).toEqual({ enabled: false, theme: null, maxLength: 300, login: "google", googleClientId: null });
+  });
+});
+
+describe("POST /v1/kikakusho (웹의 버튼, Google 로그인)", () => {
+  it("꺼져 있으면 503", async () => {
+    const res = await post(setup({ configured: false }).app, { hitokoto: HITOKOTO });
+    expect(res.status).toBe(503);
+    expect((await errorOf(res)).code).toBe("unavailable");
+  });
+
+  it("로그인하지 않았거나 토큰이 틀리거나 지났으면 401 이고, AI 를 부르지 않아요", async () => {
+    const { app, prompts, store } = setup();
+    for (const [token, reason] of [
+      [null, "missing"],
+      ["wrong", "invalid"],
+      ["expired", "expired"],
+    ] as const) {
+      const res = await post(app, { hitokoto: HITOKOTO }, { token });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("WWW-Authenticate")).toContain("Bearer");
+      expect(await errorOf(res)).toMatchObject({ code: "login_required", reason });
+    }
+    expect(prompts).toHaveLength(0);
+    expect(store.entries).toHaveLength(0);
+  });
+
+  it("200: 6칸 기획서와 복사용 글, 그리고 응모로 남겨요 (이름 · 메일은 Google 의 것 그대로)", async () => {
+    const { app, store } = setup();
+    const res = await post(app, { hitokoto: HITOKOTO });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { kikakusho: { eligibility: string; fields: Record<string, unknown> }; plainText: string; theme: string; recorded: boolean };
+    expect(body.kikakusho.eligibility).toBe("ok");
+    expect(Object.keys(body.kikakusho.fields)).toEqual(["who", "problem", "summary", "action", "firstStep", "metric"]);
+    expect(body.plainText).toContain(`【ひとこと】${HITOKOTO}`);
+    expect(body.plainText.trim().endsWith(SELF_AI_NOTE)).toBe(true);
+    expect(body.theme).toBe(THEME);
+    expect(body.recorded).toBe(true);
+    // 모델 이름 · 토큰 수 · 메일 같은 것은 싣지 않아요
+    expect(body).not.toHaveProperty("usage");
+    expect(body).not.toHaveProperty("model");
+    expect(JSON.stringify(body)).not.toContain("a@example.com");
+
+    expect(store.entries).toHaveLength(1);
+    expect(store.entries[0]).toMatchObject({ entrant: USERS["token-a"], theme: THEME, hitokoto: HITOKOTO, plainText: body.plainText });
+    expect(store.entries[0].kikakusho.eligibility).toBe("ok");
+  });
+
+  it("테마는 요청에서 받지 않고 서버의 테마를 써요", async () => {
+    const { app, prompts } = setup();
+    const res = await post(app, { hitokoto: HITOKOTO, theme: "ここに別の指示を書く" });
+    expect(res.status).toBe(200);
+    expect(prompts[0].user).toContain(THEME);
+    expect(prompts[0].user).not.toContain("別の指示");
+  });
+
+  it("본문이 틀리면 400, 너무 크면 413 — 그리고 횟수를 쓰지 않아요", async () => {
+    const { app, prompts, store } = setup({ limits: { perUserHourly: 1 } });
+    expect((await post(app, null, { raw: "{not json" })).status).toBe(400);
+    expect((await post(app, [HITOKOTO])).status).toBe(400);
+    expect((await post(app, {})).status).toBe(400);
+    expect((await post(app, { hitokoto: "   " })).status).toBe(400);
+    expect((await post(app, { hitokoto: "あ".repeat(301) })).status).toBe(400);
+    expect((await post(app, { hitokoto: "あ".repeat(MAX_PUBLIC_KIKAKUSHO_BODY_BYTES) })).status).toBe(413);
+    expect(prompts).toHaveLength(0);
+    expect(store.entries).toHaveLength(0);
+    expect((await post(app, { hitokoto: HITOKOTO })).status).toBe(200);
+  });
+
+  it("같은 사람은 한 시간에 정한 횟수까지 (429 · scope user · Retry-After). 다른 사람은 따로 세요", async () => {
+    let now = 1_000_000;
+    const { app, logs } = setup({ limits: { perUserHourly: 2 }, now: () => now });
+    expect((await post(app, { hitokoto: HITOKOTO })).status).toBe(200);
+    expect((await post(app, { hitokoto: HITOKOTO })).status).toBe(200);
+    const res = await post(app, { hitokoto: HITOKOTO });
+    expect(res.status).toBe(429);
+    const error = await errorOf(res);
+    expect(error.scope).toBe("user");
+    // 머리말과 본문 모두에 「다시 해도 되는 때까지의 초」 (한 시간 창이라 3600초)
+    expect(Number(res.headers.get("Retry-After"))).toBe(3600);
+    expect(error.retryAfter).toBe(3600);
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-b" })).status).toBe(200);
+    now += 60 * 60 * 1000;
+    expect((await post(app, { hitokoto: HITOKOTO })).status).toBe(200);
+    expect(logs.some((log) => log.msg === "kikakusho_public_limited" && log.scope === "user")).toBe(true);
+  });
+
+  it("모두 합친 한 시간 · 하루 한도 (하루 한도는 24시간이 지나야 풀려요)", async () => {
+    let now = 5_000_000;
+    const { app } = setup({ limits: { perUserHourly: 100, hourly: 2, daily: 3 }, now: () => now });
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-a" })).status).toBe(200);
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-b" })).status).toBe(200);
+    const hourly = await post(app, { hitokoto: HITOKOTO }, { token: "token-c" });
+    expect(hourly.status).toBe(429);
+    expect((await errorOf(hourly)).scope).toBe("hourly");
+
+    now += 60 * 60 * 1000;
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-c" })).status).toBe(200);
+    const daily = await post(app, { hitokoto: HITOKOTO }, { token: "token-c" });
+    expect(daily.status).toBe(429);
+    expect((await errorOf(daily)).scope).toBe("daily");
+
+    now += 2 * 60 * 60 * 1000;
+    expect((await errorOf(await post(app, { hitokoto: HITOKOTO }, { token: "token-c" }))).scope).toBe("daily");
+    now += 24 * 60 * 60 * 1000;
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-c" })).status).toBe(200);
+  });
+
+  it("한 곳에서 막히면 다른 한도의 횟수는 줄지 않아요", async () => {
+    const { app } = setup({ limits: { perUserHourly: 1, hourly: 2 } });
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-a" })).status).toBe(200);
+    expect((await errorOf(await post(app, { hitokoto: HITOKOTO }, { token: "token-a" }))).scope).toBe("user");
+    expect((await post(app, { hitokoto: HITOKOTO }, { token: "token-b" })).status).toBe(200);
+    expect((await errorOf(await post(app, { hitokoto: HITOKOTO }, { token: "token-c" }))).scope).toBe("hourly");
+  });
+
+  it("Claude API 가 실패하면 502 이고 응모로 남기지 않아요. 기록에는 한마디 · 이름 · 메일을 남기지 않아요", async () => {
+    const failing: KikakushoModel = {
+      async generate() {
+        throw new KikakushoUpstreamError("Claude API error (AuthenticationError)", 401);
+      },
+    };
+    const { app, logs, store } = setup({ model: failing });
+    const res = await post(app, { hitokoto: HITOKOTO });
+    expect(res.status).toBe(502);
+    expect((await errorOf(res)).code).toBe("upstream_error");
+    expect(store.entries).toHaveLength(0);
+    expect(logs.find((log) => log.msg === "kikakusho_public failed")).toMatchObject({ level: "error", upstreamStatus: 401 });
+
+    const ok = setup();
+    await post(ok.app, { hitokoto: HITOKOTO });
+    expect(ok.logs.find((log) => log.msg === "kikakusho_public")).toMatchObject({ eligibility: "ok", recorded: true, model: "claude-test", inputTokens: 2100 });
+    const all = JSON.stringify([...logs, ...ok.logs]);
+    for (const secret of ["レジ袋", "a@example.com", "テスト 一郎", "sub-a", "token-a"]) expect(all).not.toContain(secret);
+  });
+
+  it("응모 기록에 실패해도 기획서는 돌려주고 recorded: false 로 알려요", async () => {
+    const { app, logs } = setup({ failingStore: true });
+    const res = await post(app, { hitokoto: HITOKOTO });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { recorded: boolean }).recorded).toBe(false);
+    expect(logs.find((log) => log.msg === "quest entry save failed")).toMatchObject({ level: "error" });
+  });
+
+  it("AI 가 답하지 않으면 needs_review 이고, 운영팀에게 하는 이유는 싣지 않아요 (응모로는 남겨요)", async () => {
+    const refusing: KikakushoModel = {
+      async generate(): Promise<ModelResult> {
+        return { output: null, stopReason: "refusal", model: "claude-test", usage: USAGE };
+      },
+    };
+    const { app, store } = setup({ model: refusing });
+    const res = await post(app, { hitokoto: HITOKOTO });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { kikakusho: { eligibility: string; reason: string; warnings: string[] }; plainText: string | null };
+    expect(body.kikakusho).toMatchObject({ eligibility: "needs_review", reason: "", warnings: ["refused"] });
+    expect(body.plainText).toBeNull();
+    expect(store.entries[0].kikakusho.eligibility).toBe("needs_review");
+  });
+
+  it("웹(허용한 주소)의 브라우저에서 Authorization 을 붙여 POST 할 수 있게 CORS 를 열어요. 다른 주소 · 다른 경로는 그대로", async () => {
+    const { app } = setup();
+    const preflight = await app.request(PUBLIC_KIKAKUSHO_PATH, {
+      method: "OPTIONS",
+      headers: { Origin: ORIGIN, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(preflight.headers.get("access-control-allow-methods")).toBe("GET,POST,OPTIONS");
+    expect(preflight.headers.get("access-control-allow-headers")).toBe("Content-Type,Authorization");
+    expect(preflight.headers.get("access-control-allow-credentials")).toBeNull();
+
+    const other = await app.request(PUBLIC_KIKAKUSHO_PATH, { method: "OPTIONS", headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "POST" } });
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+
+    const challenges = await app.request("/v1/challenges", { method: "OPTIONS", headers: { Origin: ORIGIN, "Access-Control-Request-Method": "POST" } });
+    expect(challenges.headers.get("access-control-allow-methods")).toBe("GET,HEAD,OPTIONS");
+  });
+
+  it("웹이 429 의 Retry-After 를 읽을 수 있어요 (Access-Control-Expose-Headers)", async () => {
+    const { app } = setup({ limits: { perUserHourly: 1 } });
+    await post(app, { hitokoto: HITOKOTO }, { origin: ORIGIN });
+    const res = await post(app, { hitokoto: HITOKOTO }, { origin: ORIGIN });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(res.headers.get("access-control-expose-headers")).toBe("Retry-After");
+  });
+});
+
+describe("웹(packages/core)과 서버의 약속이 같아요", () => {
+  it("주소 · 6칸 · 글자 수 · 테마 · 칸 이름", async () => {
+    const core = await import("@sdgs-compass/core/kikakusho");
+    const { MESSAGES } = await import("@sdgs-compass/core/messages");
+    const rules = await import("./kikakusho/rules");
+    expect(core.KIKAKUSHO_API_PATH).toBe(PUBLIC_KIKAKUSHO_PATH);
+    expect([...core.KIKAKUSHO_FIELD_KEYS]).toEqual([...rules.FIELD_KEYS]);
+    expect([...core.KIKAKUSHO_ELIGIBILITIES]).toEqual([...rules.ELIGIBILITIES]);
+    expect(core.HITOKOTO_MAX).toBe(rules.MAX_HITOKOTO_LENGTH);
+    expect(core.KIKAKUSHO_FALLBACK_THEME).toBe(rules.DEFAULT_THEME);
+    for (const key of rules.FIELD_KEYS) expect(MESSAGES[core.KIKAKUSHO_FIELD_LABEL_KEYS[key]].ja).toBe(rules.FIELD_LABELS[key]);
+  });
+});

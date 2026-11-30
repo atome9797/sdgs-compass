@@ -1,0 +1,327 @@
+"use client";
+
+// 한마디 → 기획서 (AI · 試験版): Google 로 로그인하고 한마디를 쓴 뒤 「企画書にする」를 누르면, 운영 서버가 Claude 로 6칸 기획서를 만들어요.
+// 따로 입력하는 것은 없어요 — 이름은 Google 계정의 프로필 이름 그대로, 메일은 입상 연락에만 써요. 만든 기획서는 퀘스트 응모로 남아요.
+// 규칙(6칸 모양 · 테마 고정)과 횟수 한도는 서버가 지키고(docs/ai-kikakusho.md), 이 화면은 로그인 · 보내기 · 그리기만 해요.
+// 로그인(ID 토큰)은 이 탭에서만 기억해요. 한마디 · 결과는 브라우저에 저장하지 않아요.
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  HITOKOTO_MAX,
+  KIKAKUSHO_FALLBACK_THEME,
+  KIKAKUSHO_FIELD_KEYS,
+  KIKAKUSHO_FIELD_LABEL_KEYS,
+  KIKAKUSHO_RESULT_KEYS,
+  KIKAKUSHO_STATUS_TIMEOUT_MS,
+  KIKAKUSHO_TIMEOUT_MS,
+  checkHitokoto,
+  failureMessage,
+  fetchKikakushoStatus,
+  hitokotoLength,
+  requestKikakusho,
+  type KikakushoStatus,
+  type KikakushoView,
+} from "@sdgs-compass/core/kikakusho";
+import type { TFunction } from "@sdgs-compass/core/messages";
+import { Banner, Button, Counter, Field, ScreenHead, Tag } from "@/components/ui";
+import { browserClipboardEnv, copyText } from "@/lib/clipboard";
+import { browserSessionStorage, clearLogin, decodeIdToken, isFresh, loadGoogleIdentity, loadLogin, saveLogin, type GoogleLogin } from "@/lib/googleLogin";
+import { fetchWithSignal, webApiBaseUrl } from "@/lib/kikakushoApi";
+import { buildHref, ROUTES } from "@/lib/routes";
+import { useSession } from "@/lib/session";
+
+type Phase = { kind: "idle" } | { kind: "loading" } | { kind: "done"; view: KikakushoView } | { kind: "error"; text: string };
+type Notice = { tone: "success" | "danger"; text: string } | null;
+/** idle = 아직 준비 중 (스크립트를 불러오는 중) */
+type GisState = "idle" | "ready" | "failed";
+
+/** Google 버튼의 폭 (GIS 는 200~400px) */
+function buttonWidth(element: HTMLElement): number {
+  return Math.max(200, Math.min(400, Math.floor(element.offsetWidth || 320)));
+}
+
+function Questions({ questions, t }: { questions: readonly string[]; t: TFunction }) {
+  if (questions.length === 0) return null;
+  return (
+    <div className="stack stack--sm">
+      <p className="small strong">{t("kikakusho.questionsTitle")}</p>
+      <ul className="kikakusho-questions" lang="ja">
+        {questions.map((question) => (
+          <li key={question}>{question}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function RecordedNote({ recorded, t }: { recorded: boolean; t: TFunction }) {
+  return recorded ? <Banner tone="success">{t("kikakusho.recorded")}</Banner> : <Banner tone="warning">{t("kikakusho.notRecorded")}</Banner>;
+}
+
+function KikakushoResult({ view, showLangNote, t }: { view: KikakushoView; showLangNote: boolean; t: TFunction }) {
+  const [notice, setNotice] = useState<Notice>(null);
+  const plainText = view.plainText;
+
+  if (view.eligibility !== "ok") {
+    return (
+      <section className="card card--pad stack" aria-label={t("kikakusho.resultTitle")}>
+        <Banner tone="warning">{t(KIKAKUSHO_RESULT_KEYS[view.eligibility])}</Banner>
+        {view.reason ? (
+          <p className="small">
+            <span className="strong">{t("kikakusho.reasonLabel")}：</span>
+            <span lang="ja">{view.reason}</span>
+          </p>
+        ) : null}
+        <Questions questions={view.questions} t={t} />
+        {view.masked ? <Banner tone="info">{t("kikakusho.masked")}</Banner> : null}
+        <RecordedNote recorded={view.recorded} t={t} />
+      </section>
+    );
+  }
+
+  const copy = async () => {
+    if (!plainText) return;
+    const result = await copyText(plainText, browserClipboardEnv());
+    setNotice(result === "failed" ? { tone: "danger", text: t("kikakusho.copyFail") } : { tone: "success", text: t("kikakusho.copied") });
+  };
+
+  return (
+    <section className="card card--pad stack" aria-labelledby="kikakusho-result-title">
+      <div className="row row--between">
+        <h2 id="kikakusho-result-title" className="section__title">
+          {t("kikakusho.resultTitle")}
+        </h2>
+        <Tag tone="info">{t("kikakusho.badge")}</Tag>
+      </div>
+      <RecordedNote recorded={view.recorded} t={t} />
+      <dl className="kv kv--stack kikakusho-fields">
+        {KIKAKUSHO_FIELD_KEYS.map((key) => {
+          const field = view.fields[key];
+          return (
+            <Fragment key={key}>
+              <dt>{t(KIKAKUSHO_FIELD_LABEL_KEYS[key])}</dt>
+              {/* AI 가 쓴 글은 일본어예요: 한국어 화면에서도 일본어 줄바꿈 · 읽기로 */}
+              <dd lang="ja">
+                {field.text}
+                {field.added.map((sentence, index) => (
+                  <span key={`${index}-${sentence}`} className="kikakusho-added">
+                    {sentence}
+                    <span className="tag tag--warning">{t("kikakusho.added")}</span>
+                  </span>
+                ))}
+              </dd>
+            </Fragment>
+          );
+        })}
+      </dl>
+      {view.hasAdded ? <p className="small muted">{t("kikakusho.addedNote")}</p> : null}
+      {view.needsCheck ? <Banner tone="warning">{t("kikakusho.needsCheck")}</Banner> : null}
+      {view.masked ? <Banner tone="info">{t("kikakusho.masked")}</Banner> : null}
+      <Questions questions={view.questions} t={t} />
+      <p className="small muted">{t("kikakusho.resultNote")}</p>
+      {showLangNote ? <p className="small muted">{t("kikakusho.resultLangNote")}</p> : null}
+      {plainText ? (
+        <Button variant="secondary" block onClick={copy}>
+          {t("kikakusho.copy")}
+        </Button>
+      ) : null}
+      <div aria-live="polite">{notice ? <Banner tone={notice.tone}>{notice.text}</Banner> : null}</div>
+    </section>
+  );
+}
+
+export function KikakushoScreen() {
+  const { locale, t } = useSession();
+  const [status, setStatus] = useState<KikakushoStatus | null>(null);
+  const [statusLoaded, setStatusLoaded] = useState(false);
+  // 이 화면은 언어 · 역할을 고른 뒤(브라우저에서)만 그려져서, 처음부터 이 탭의 로그인을 읽어도 돼요
+  const [login, setLogin] = useState<GoogleLogin | null>(() => loadLogin(browserSessionStorage(), Date.now()));
+  const [gis, setGis] = useState<GisState>("idle");
+  const [hitokoto, setHitokoto] = useState("");
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const requestRef = useRef<AbortController | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const googleButtonRef = useRef<HTMLDivElement | null>(null);
+
+  // 버튼을 쓸 수 있는지 · 테마 · Google 클라이언트 ID 를 물어봐요
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), KIKAKUSHO_STATUS_TIMEOUT_MS);
+    let unmounted = false;
+    void fetchKikakushoStatus(webApiBaseUrl(), fetchWithSignal(controller.signal)).then((next) => {
+      if (unmounted) return;
+      setStatus(next);
+      setStatusLoaded(true);
+    });
+    return () => {
+      unmounted = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
+  // 화면을 떠나면 기다리던 요청을 멈춰요
+  useEffect(
+    () => () => {
+      requestRef.current?.abort();
+      requestRef.current = null;
+    },
+    [],
+  );
+
+  // 결과 · 오류가 나오면 그곳으로 (읽어 주는 도구도 따라가요)
+  useEffect(() => {
+    if (phase.kind === "done" || phase.kind === "error") resultRef.current?.focus();
+  }, [phase.kind]);
+
+  const onCredential = useCallback((credential: string | undefined) => {
+    const profile = credential ? decodeIdToken(credential) : null;
+    if (!credential || !profile || !isFresh(profile, Date.now())) {
+      setGis("failed");
+      return;
+    }
+    saveLogin(browserSessionStorage(), credential);
+    setLogin({ token: credential, profile });
+    setPhase((current) => (current.kind === "error" ? { kind: "idle" } : current));
+  }, []);
+
+  // 로그인하지 않았으면 Google 버튼을 그리고, 한 번 눌러 이어 가는 창(One Tap)도 띄워요
+  const clientId = status?.enabled ? status.googleClientId : null;
+  useEffect(() => {
+    if (!clientId || login) return;
+    let cancelled = false;
+    loadGoogleIdentity()
+      .then((id) => {
+        if (cancelled) return;
+        id.initialize({
+          client_id: clientId,
+          callback: (response) => onCredential(response.credential),
+          auto_select: true,
+          cancel_on_tap_outside: true,
+          context: "use",
+          use_fedcm_for_prompt: true,
+          itp_support: true,
+        });
+        const host = googleButtonRef.current;
+        if (host) {
+          host.replaceChildren();
+          id.renderButton(host, { type: "standard", theme: "filled_blue", size: "large", text: "continue_with", shape: "pill", logo_alignment: "left", width: buttonWidth(host), locale });
+        }
+        id.prompt();
+        setGis("ready");
+      })
+      .catch(() => {
+        if (!cancelled) setGis("failed");
+      });
+    return () => {
+      cancelled = true;
+      window.google?.accounts?.id?.cancel();
+    };
+  }, [clientId, login, locale, onCredential]);
+
+  const logout = () => {
+    clearLogin(browserSessionStorage());
+    window.google?.accounts?.id?.disableAutoSelect();
+    setGis("idle");
+    setLogin(null);
+  };
+
+  const max = status?.maxLength ?? HITOKOTO_MAX;
+  const length = hitokotoLength(hitokoto);
+  const off = status?.enabled === false;
+  const unreachable = statusLoaded && status === null;
+  const loading = phase.kind === "loading";
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (loading || off || !login) return;
+    const problem = checkHitokoto(hitokoto, max);
+    if (problem !== null) {
+      setInputError(problem === "empty" ? t("kikakusho.error.empty") : t("kikakusho.error.tooLong", { max }));
+      return;
+    }
+    setInputError(null);
+    // 로그인이 곧 만료되면 먼저 다시 로그인해요 (AI 를 부르기 전에)
+    if (!isFresh(login.profile, Date.now())) {
+      logout();
+      setPhase({ kind: "error", text: t("kikakusho.error.login") });
+      return;
+    }
+    setPhase({ kind: "loading" });
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const timer = setTimeout(() => controller.abort(), KIKAKUSHO_TIMEOUT_MS);
+    const outcome = await requestKikakusho(webApiBaseUrl(), hitokoto, login.token, fetchWithSignal(controller.signal));
+    clearTimeout(timer);
+    // 화면을 떠났으면 그리지 않아요
+    if (requestRef.current !== controller) return;
+    requestRef.current = null;
+    if (outcome.ok) {
+      setPhase({ kind: "done", view: outcome.value });
+      return;
+    }
+    if (outcome.failure.kind === "login") logout();
+    const message = failureMessage(outcome.failure);
+    setPhase({ kind: "error", text: t(message.key, message.params) });
+  };
+
+  return (
+    <div className="screen">
+      <ScreenHead title={t("kikakusho.title")} back={buildHref(ROUTES.home)} backLabel={t("common.back")} side={<Tag tone="info">{t("kikakusho.badge")}</Tag>} />
+      <p className="muted">{t("kikakusho.lead")}</p>
+
+      <div className="card card--pad stack stack--sm">
+        <p className="small muted strong">{t("kikakusho.themeLabel")}</p>
+        <p className="strong">{status?.theme ?? KIKAKUSHO_FALLBACK_THEME}</p>
+      </div>
+
+      {off ? <Banner tone="warning">{t("kikakusho.error.off")}</Banner> : null}
+      {unreachable ? <Banner tone="warning">{t("kikakusho.error.network")}</Banner> : null}
+
+      <form className="stack" onSubmit={submit} noValidate>
+        <Field label={t("kikakusho.inputLabel")} hint={t("kikakusho.inputHint")} error={inputError} right={<Counter text={`${length}/${max}`} over={length > max} />}>
+          {(props) => (
+            <textarea
+              {...props}
+              className="textarea"
+              value={hitokoto}
+              onChange={(event) => setHitokoto(event.target.value)}
+              placeholder={t("kikakusho.placeholder")}
+              readOnly={loading}
+              autoComplete="off"
+            />
+          )}
+        </Field>
+
+        {login ? (
+          <>
+            <div className="row row--between small kikakusho-account">
+              <span>{t("kikakusho.loggedInAs", { name: login.profile.name })}</span>
+              <button type="button" className="link-more" onClick={logout}>
+                {t("kikakusho.logout")}
+              </button>
+            </div>
+            <p className="small muted">{t("kikakusho.privacy")}</p>
+            <Button type="submit" block disabled={off || loading} aria-busy={loading || undefined}>
+              {loading ? t("kikakusho.loading") : t("kikakusho.submit")}
+            </Button>
+          </>
+        ) : off || unreachable ? null : (
+          <div className="card card--pad stack stack--sm kikakusho-login">
+            <p className="small strong">{t("kikakusho.loginLead")}</p>
+            <div ref={googleButtonRef} className="kikakusho-google" />
+            {gis === "idle" ? <p className="small muted">{t("kikakusho.loginLoading")}</p> : null}
+            {gis === "failed" ? <Banner tone="warning">{t("kikakusho.loginUnavailable")}</Banner> : null}
+            <p className="small muted">{t("kikakusho.loginPrivacy")}</p>
+            <p className="small muted">{t("kikakusho.privacy")}</p>
+          </div>
+        )}
+      </form>
+
+      <div ref={resultRef} tabIndex={-1} className="kikakusho-result" aria-live="polite">
+        {phase.kind === "error" ? <Banner tone="danger">{phase.text}</Banner> : null}
+        {phase.kind === "done" ? <KikakushoResult view={phase.view} showLangNote={locale === "ko"} t={t} /> : null}
+      </div>
+    </div>
+  );
+}

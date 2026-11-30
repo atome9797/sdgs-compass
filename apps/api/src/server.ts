@@ -1,12 +1,14 @@
 // 서버를 띄우는 곳. 환경 변수 → DB 연결 → 앱 → 포트 열기. 끝낼 때는 받은 요청을 마치고 DB 연결을 닫아요.
 import { serve } from "@hono/node-server";
 import pg from "pg";
-import { type KikakushoDeps, createApp } from "./app";
+import { type KikakushoDeps, type KikakushoPublicDeps, createApp } from "./app";
 import { ConfigError, loadConfig } from "./config";
 import { applySessionSetup } from "./dbSession";
 import { type KikakushoConfig, loadKikakushoConfig } from "./kikakusho/config";
 import { createClaudeModel } from "./kikakusho/generate";
+import { createGoogleVerifier } from "./kikakusho/googleAuth";
 import { createPgRepo } from "./pgRepo";
+import { createPgEntryStore } from "./questEntries";
 
 function log(entry: Readonly<Record<string, unknown>>): void {
   // 한 줄에 JSON 하나. 호스팅의 로그 수집기가 그대로 읽을 수 있어요
@@ -43,14 +45,37 @@ function main(): void {
   // 쉬고 있던 연결이 끊겨도 프로세스가 죽지 않게 해요 (다음 요청에서 새로 연결해요)
   pool.on("error", (error) => log({ at: new Date().toISOString(), level: "error", msg: "idle db client error", error: error.name }));
 
-  // 한마디 → 기획서 AI: API 키와 관리자 토큰이 둘 다 있을 때만 켜요 (docs/ai-kikakusho.md)
-  const kikakusho: KikakushoDeps | undefined =
-    ai.apiKey !== null && ai.adminToken !== null
-      ? { model: createClaudeModel({ apiKey: ai.apiKey, model: ai.model, effort: ai.effort }), adminToken: ai.adminToken, hourlyLimit: ai.hourlyLimit }
+  // 한마디 → 기획서 AI (docs/ai-kikakusho.md)
+  // - 관리자 주소: API 키와 관리자 토큰이 둘 다 있을 때만
+  // - 공개 주소(웹의 버튼, Google 로그인): API 키 · GOOGLE_CLIENT_ID 가 있고 KIKAKUSHO_PUBLIC=on 일 때만
+  const model = ai.apiKey !== null ? createClaudeModel({ apiKey: ai.apiKey, model: ai.model, effort: ai.effort }) : null;
+  const kikakusho: KikakushoDeps | undefined = model !== null && ai.adminToken !== null ? { model, adminToken: ai.adminToken, hourlyLimit: ai.hourlyLimit } : undefined;
+  const kikakushoPublic: KikakushoPublicDeps | undefined =
+    model !== null && ai.publicEnabled && ai.googleClientId !== null
+      ? {
+          model,
+          theme: ai.publicTheme,
+          limits: ai.publicLimits,
+          verifier: createGoogleVerifier({ clientId: ai.googleClientId }),
+          googleClientId: ai.googleClientId,
+          entries: createPgEntryStore(pool),
+        }
       : undefined;
-  log({ at: new Date().toISOString(), msg: "kikakusho", enabled: kikakusho !== undefined, model: ai.model, effort: ai.effort });
+  log({
+    at: new Date().toISOString(),
+    msg: "kikakusho",
+    enabled: kikakusho !== undefined,
+    public: kikakushoPublic !== undefined,
+    model: ai.model,
+    effort: ai.effort,
+    ...(kikakushoPublic !== undefined ? { publicLimits: ai.publicLimits } : {}),
+  });
+  if (ai.publicEnabled && kikakushoPublic === undefined) {
+    const missing = [model === null ? "ANTHROPIC_API_KEY" : null, ai.googleClientId === null ? "GOOGLE_CLIENT_ID" : null].filter(Boolean).join(" · ");
+    log({ at: new Date().toISOString(), level: "error", msg: `KIKAKUSHO_PUBLIC=on 이지만 ${missing} 가 없어서 공개 주소는 꺼져 있어요` });
+  }
 
-  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho });
+  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho, kikakushoPublic });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
     log({ at: new Date().toISOString(), msg: "listening", host: info.address, port: info.port, env: config.env });
   });

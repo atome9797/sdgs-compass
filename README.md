@@ -1779,6 +1779,7 @@ sdgs-compass/
 │  ├─ admin.md           운영자 화면(이용·SNS 지표 · 수지·자금 시뮬레이션) 설계: 입력 · 계산식 · JSON 스키마 · 가정과 한계
 │  ├─ fees.md            수수료(상금·연구 의뢰비의 10%, 최저 ¥6,000) · 직접 지급 · 인턴 무료 · 남은 일(DB) · 전문가 질문 (2026-11-08)
 │  ├─ production.md      운영 서버: 지금 들어 있는 것 · 주소 · 지키는 원칙 · 남은 단계 · 정해야 할 것 (2026-11-28)
+│  ├─ ai-kikakusho.md    한마디 → 6칸 기획서 AI(Claude API): 규칙과 근거 · 쓰는 법 · 환경 변수 · 비용 · 개인정보 (2026-11-30)
 │  ├─ network.md         기업 네트워크: 신뢰 기업의 조건 · 업무 의뢰(지명 · 공개 모집) · 상호 평가 · 남은 일 · 전문가 질문 (2026-11-08)
 │  ├─ research.md        연구 의뢰(대학원생 연구자 역할): 흐름 · 상태 · 화면 · 설문으로 정할 것 · 전문가 질문
 │  ├─ rewards.md         (이전 설계) リワード残高(기업 상금 · 운영 환원 · 출금): 구조 · 규칙 · 법적 근거와 출처 — DB 의 #25 표가 따르는 설계
@@ -1851,6 +1852,7 @@ npm test -w @sdgs-compass/api               # 단위 시험. API_TEST_DATABASE_U
 ```
 
 공개된 과제를 읽기만 하는 작은 서버예요. 아직 배포하지 않았고 화면은 여전히 샘플 데이터를 써요. 자세한 내용은 [docs/production.md](docs/production.md).
+한마디 → 기획서 AI(Claude API)는 운영팀의 명령(`npm run kikakusho`)과 관리자 주소로 들어 있어요 — [docs/ai-kikakusho.md](docs/ai-kikakusho.md).
 
 ### 스크립트
 
@@ -1859,6 +1861,7 @@ npm test -w @sdgs-compass/api               # 단위 시험. API_TEST_DATABASE_U
 | `npm run dev` · `npm run build` | 웹 개발 서버 · 빌드 |
 | `npm run mobile` | Expo 개발 서버 |
 | `npm run api` | (준비 중) 운영 서버 API 개발 서버 — `apps/api/.env` 필요 |
+| `npm run kikakusho -- --in <파일>` | 한마디(한 줄에 하나)를 6칸 기획서로 — Claude API, `apps/api/.env` 의 `ANTHROPIC_API_KEY` 필요 ([docs/ai-kikakusho.md](docs/ai-kikakusho.md)) |
 | `npm run check` | react 한 벌 · lint · 테스트 · 빌드 · 타입 검사 (웹 + 공용 패키지) |
 | `npm run lint` · `npm test` · `npm run typecheck` | 전체 워크스페이스 |
 | `npm run db:test` | DB 시험 7개 파일 (`PG*` 환경 변수 필요) |

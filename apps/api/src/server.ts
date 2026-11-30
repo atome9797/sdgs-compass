@@ -1,8 +1,10 @@
 // 서버를 띄우는 곳. 환경 변수 → DB 연결 → 앱 → 포트 열기. 끝낼 때는 받은 요청을 마치고 DB 연결을 닫아요.
 import { serve } from "@hono/node-server";
 import pg from "pg";
-import { createApp } from "./app";
+import { type KikakushoDeps, createApp } from "./app";
 import { ConfigError, loadConfig } from "./config";
+import { type KikakushoConfig, loadKikakushoConfig } from "./kikakusho/config";
+import { createClaudeModel } from "./kikakusho/generate";
 import { createPgRepo } from "./pgRepo";
 
 function log(entry: Readonly<Record<string, unknown>>): void {
@@ -14,8 +16,10 @@ function log(entry: Readonly<Record<string, unknown>>): void {
 
 function main(): void {
   let config;
+  let ai: KikakushoConfig;
   try {
     config = loadConfig(process.env);
+    ai = loadKikakushoConfig(process.env);
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`설정 오류: ${error.message}`);
@@ -38,7 +42,14 @@ function main(): void {
   // 쉬고 있던 연결이 끊겨도 프로세스가 죽지 않게 해요 (다음 요청에서 새로 연결해요)
   pool.on("error", (error) => log({ at: new Date().toISOString(), level: "error", msg: "idle db client error", error: error.name }));
 
-  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log });
+  // 한마디 → 기획서 AI: API 키와 관리자 토큰이 둘 다 있을 때만 켜요 (docs/ai-kikakusho.md)
+  const kikakusho: KikakushoDeps | undefined =
+    ai.apiKey !== null && ai.adminToken !== null
+      ? { model: createClaudeModel({ apiKey: ai.apiKey, model: ai.model, effort: ai.effort }), adminToken: ai.adminToken, hourlyLimit: ai.hourlyLimit }
+      : undefined;
+  log({ at: new Date().toISOString(), msg: "kikakusho", enabled: kikakusho !== undefined, model: ai.model, effort: ai.effort });
+
+  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
     log({ at: new Date().toISOString(), msg: "listening", host: info.address, port: info.port, env: config.env });
   });

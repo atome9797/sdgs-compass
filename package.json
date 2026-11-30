@@ -30,6 +30,7 @@
     "check": "npm run check:react && npm run lint && npm test && npm run build && npm run typecheck",
     "mobile": "npm run start -w @sdgs-compass/mobile",
     "api": "npm run dev -w @sdgs-compass/api",
+    "kikakusho": "npm run kikakusho -w @sdgs-compass/api --",
     "db:test": "bash db/run-tests.sh",
     "db:generate": "tsx scripts/gen-db-reference.ts",
     "db:check": "tsx scripts/gen-db-reference.ts --check",

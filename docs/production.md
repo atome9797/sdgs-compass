@@ -19,6 +19,8 @@
 | `apps/api/src/app.ts` | HTTP 층(Hono): 요청 확인, JSON 응답, CORS, 오류 처리, 기록 |
 | `apps/api/src/server.ts` | 서버 띄우기: 읽기 전용 DB 연결, 끝낼 때 정리 |
 | `apps/api/.env.example` | 환경 변수 예시 (값을 채운 `.env` 는 커밋하지 않아요) |
+| `apps/api/src/kikakusho/` | 한마디 → 6칸 기획서 AI(Claude API): 규칙 · 결과 확인 · 연락처 가리기 · 글 만들기 ([ai-kikakusho.md](ai-kikakusho.md)) |
+| `apps/api/src/cli/kikakusho.ts` | 운영팀이 내 컴퓨터에서 쓰는 명령(`npm run kikakusho`). 서버 · DB 없이 돌아요 |
 
 ### 주소
 
@@ -28,9 +30,10 @@
 | `GET /readyz` | DB 에 닿는지 | `200 {"status":"ok"}` · `503 {"status":"unavailable"}` |
 | `GET /v1/challenges?limit=20&offset=0` | 공개된 과제 목록 (모집 중 → 심사 중 → 종료, 마감이 가까운 순) | `200 {"items":[Challenge…],"limit":20,"offset":0,"hasMore":false}` |
 | `GET /v1/challenges/:id` | 공개된 과제 하나 | `200 Challenge` · `404` · `400`(UUID 가 아닐 때) |
+| `POST /v1/admin/kikakusho` | (관리자) 한마디 → 기획서. `Authorization: Bearer <ADMIN_API_TOKEN>`, 본문 `{"hitokoto","theme"}` | `200` · `400` · `401` · `413` · `429` · `502` · `503`(설정 없음) |
 
 - `limit` 은 1~50, `offset` 은 0~10000 이에요. 벗어나면 `400` 이에요.
-- 오류는 `{"error":{"code":"…","message":"…"}}` 모양이에요. `code` 는 `invalid_request` · `not_found` · `unavailable` · `internal` 이에요.
+- 오류는 `{"error":{"code":"…","message":"…"}}` 모양이에요. `code` 는 `invalid_request` · `not_found` · `unavailable` · `internal` 이고, 관리자 주소에는 `unauthorized` · `rate_limited` · `upstream_error` 가 더 있어요.
 - **공개 조건**: 과제가 `open` · `judging` · `closed` 상태이고, 낸 기업이 승인(`approved`)된 기업일 때만 나가요. 초안 · 승인 대기 · 가림 처리된 과제는 나가지 않아요.
 - 글(제목 · 요약 등)은 쓴 언어 그대로 나가고, `content_translations` 에 반대 언어가 있으면 `{"ja":"…","ko":"…"}` 한 쌍으로 나가요.
 - 날짜(`opensOn` · `closesOn`)는 일본 시간(JST) 기준의 `YYYY-MM-DD` 예요.
@@ -60,6 +63,7 @@ flowchart LR
 - **허용한 주소의 브라우저만 읽을 수 있어요.** `CORS_ORIGINS` 에 적은 주소에만 CORS 머리말을 붙이고, `*` 는 받지 않아요. 운영에서는 https 주소만 받아요.
 - **오류 응답에 내부 사정을 싣지 않아요.** 자세한 내용은 서버 기록에만 남겨요.
 - **기록에는 방법 · 경로 · 상태 · 걸린 시간만 남겨요.** 주소의 `?` 뒤와 IP 는 남기지 않아요.
+- **AI 에는 테마와 한마디만 보내요.** 메일 · URL · @계정 · 전화번호는 보내기 전에 가리고, 서버 기록에는 한마디와 결과를 남기지 않아요(판정 · 경고 · 토큰 수만). 관리자 주소는 토큰이 있어야 하고, 한 시간에 부를 수 있는 횟수를 정해 둬요 ([ai-kikakusho.md](ai-kikakusho.md)).
 - **서버는 돈을 맡지 않아요.** 상금은 기업이 학생에게 직접 지급한다는 지금의 전제([fees.md](fees.md))를 그대로 지켜요. `リワード残高`(#25)의 표는 쓰지 않아요.
 
 읽기 전용 DB 사용자를 만드는 예예요(비밀번호는 예시이고, 실제 값은 저장소에 적지 않아요).
@@ -124,11 +128,13 @@ API_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_a
 | 로그인 방식 | 없어요 | 이메일 링크 · 소셜(스키마의 `oauth_provider` 는 google · kakao · apple) 중 무엇부터 할지 |
 | 실행 방식 | `tsx` 로 TypeScript 를 바로 실행해요 | 호스팅을 정할 때 번들 · 컨테이너 방식을 정해요 |
 | 도메인 · 메일 | 없어요 | 서비스 주소와, 인증 메일을 보낼 주소 |
+| Claude API 키 | 없어요 (명령줄은 각자의 `.env`) | 누구의 계정(조직)으로 만들지, 월 사용 한도, 키를 바꾸는 주기 |
 
 ## 전문가에게 확인할 것
 
 - 個人情報保護法: 모으는 항목, 이용 목적, 보관 기간, 호스팅 지역(국외 이전)에 따른 고지.
 - 利用規約 · プライバシーポリシー 의 내용과 동의를 받는 방법.
 - 18세 미만 이용자를 어떻게 다룰지.
+- 응모 문장을 외부 AI 서비스(Claude API)에 보내는 것을 어디까지 알릴지 (모집 요강에는 「生成AIを使います」가 있어요), 그 서비스의 데이터 보관.
 - 수수료를 받기 시작할 때 特定商取引法 에 따른 표시가 필요한지.
 - 돈의 흐름과 職業紹介 에 관한 전제는 [fees.md](fees.md) 의 질문 목록을 그대로 이어 가요.

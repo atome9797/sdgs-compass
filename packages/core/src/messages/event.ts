@@ -14,7 +14,7 @@ export const event = {
   "event.period": { ja: "受付 11/29（日）〜12/3（木）23:59", ko: "접수 11/29(일)~12/3(목) 23:59" },
   "event.daysLeft": { ja: "しめきりまで あと{days}日", ko: "마감까지 {days}일" },
   "event.lastDay": { ja: "きょうが しめきり（23:59まで）", ko: "오늘 마감 (23:59까지)" },
-  "event.prizeLine": { ja: "入賞8名に、SDGsアイテムをプレゼント", ko: "입상 8명에게 SDGs 아이템 선물" },
+  "event.prizeLine": { ja: "入賞8名に、海のプラごみから生まれたアイテムをプレゼント", ko: "입상 8명에게 바다의 플라스틱 쓰레기로 만든 아이템 선물" },
   "event.bannerOpen": { ja: "イベントを見る", ko: "이벤트 보기" },
   "event.bannerLabel": { ja: "ひとことクエスト #01 のイベントページを開く", ko: "한마디 퀘스트 #01 의 이벤트 페이지 열기" },
 
@@ -46,13 +46,17 @@ export const event = {
 
   "event.prizeTitle": { ja: "景品", ko: "경품" },
   "event.prize.excellent": { ja: "優秀賞 3名", ko: "우수상 3명" },
-  "event.prize.excellentValue": { ja: "約5,000円相当のSDGsアイテム3点セット", ko: "약 5,000엔 상당의 SDGs 아이템 3종 세트" },
-  "event.prize.coaster": { ja: "海のプラスチックごみから生まれたコースター（2枚）", ko: "바다의 플라스틱 쓰레기로 만든 코스터 (2장)" },
-  "event.prize.crayon": { ja: "捨てられるはずだった野菜から生まれたクレヨン（10色）", ko: "버려질 뻔한 채소로 만든 크레용 (10색)" },
-  "event.prize.chocolate1": { ja: "フェアトレードのチョコレート（1枚）", ko: "공정무역 초콜릿 (1장)" },
+  "event.prize.excellentValue": { ja: "buøy（ブイ）のペンスタンド。3名に1つずつ（黒・白・青）", ko: "buøy(부이)의 펜 스탠드. 3명에게 하나씩 (검정 · 흰색 · 파랑)" },
+  "event.prize.penBlack": { ja: "ペンスタンド（黒）", ko: "펜 스탠드 (검정)" },
+  "event.prize.penWhite": { ja: "ペンスタンド（白）", ko: "펜 스탠드 (흰색)" },
+  "event.prize.penBlue": { ja: "ペンスタンド（青）", ko: "펜 스탠드 (파랑)" },
   "event.prize.encouragement": { ja: "奨励賞 5名", ko: "장려상 5명" },
-  "event.prize.encouragementValue": { ja: "約1,600円相当", ko: "약 1,600엔 상당" },
-  "event.prize.chocolate3": { ja: "フェアトレードのチョコレート（3枚）", ko: "공정무역 초콜릿 (3장)" },
+  "event.prize.encouragementValue": { ja: "buøy（ブイ）のキーホルダー。5名に1つずつ", ko: "buøy(부이)의 키홀더. 5명에게 하나씩" },
+  "event.prize.keyholder": { ja: "Ocean Star キーホルダー（青）", ko: "Ocean Star 키홀더 (파랑)" },
+  "event.prizeAbout": {
+    ja: "buøy（ブイ）は、日本の海岸に流れ着いたプラスチックごみからつくられるブランドです。色をつけずにつくるので、模様はひとつずつ違います（写真：buøy）。",
+    ko: "buøy(부이)는 일본 해안에 밀려온 플라스틱 쓰레기로 만드는 브랜드예요. 색을 입히지 않고 만들어서, 무늬가 하나하나 달라요 (사진: buøy).",
+  },
   "event.prizeNote": { ja: "賞品は、在庫などの事情により、同じくらいの品に変えることがあります。", ko: "경품은 재고 등의 사정으로 비슷한 물건으로 바뀔 수 있어요." },
 
   "event.judgeTitle": { ja: "選考と結果", ko: "선정과 결과" },

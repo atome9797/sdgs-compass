@@ -1,10 +1,15 @@
 // 「ひとことクエスト #01」 이벤트: 웹 · 앱 홈의 배너(바다 사진)와 웹의 이벤트 소개 화면(/kikakusho/)이 쓰는 정보.
 // 날짜 · 대상 · 경품은 운영팀의 모집 요강(Notion 「ひとことクエスト #01｜募集要項・応募規約」)과 같아요 — 바꾸면 둘 다 고쳐요.
 //
-// 경품 사진 · 로고는 나중에 넣어요 (지금은 그림 문자로 보여요):
-// 1. 사진 파일을 apps/web/public/event/ 에 둬요 (예: coaster.jpg). 정사각형에 가까운 사진이 좋아요
-// 2. 아래 PRIZE_TIERS 의 그 경품에 image: "coaster.jpg" 를 적어요 → 웹의 배너 · 소개 화면에 나와요
-// 3. 회사 로고는 EVENT_LOGOS 에 한 줄씩 더해요 (비어 있으면 그 칸을 그리지 않아요)
+// 경품(12/1 확정): buøy(ブイ, 해안에 밀려온 플라스틱 쓰레기로 만드는 브랜드)의 상품을 운영팀이 사서 보내요.
+//  - 우수상 3명: 펜 스탠드 검정 · 흰색 · 파랑 (한 명에 하나씩) · 장려상 5명: Ocean Star 키홀더 파랑 (한 명에 하나씩)
+//  - 사서 주는 상품이라 buøy 는 「協力」(EVENT_LOGOS)이 아니에요 — 로고를 거기 넣지 않아요
+//  - 상품 사진은 buøy 의 허락을 받아(12/1) 공식 온라인 숍의 사진을 써요 (소개 화면에 「写真：buøy」)
+//
+// 경품 사진 바꾸기:
+// 1. 사진 파일을 apps/web/public/event/ 에 둬요. 정사각형에 가까운 사진이 좋아요 (지금은 320×320)
+// 2. 아래 PRIZE_TIERS 의 그 경품의 image 에 파일 이름을 적어요 → 웹의 소개 화면에 나와요
+// 3. 함께하는 회사의 로고는 EVENT_LOGOS 에 한 줄씩 더해요 (비어 있으면 그 칸을 그리지 않아요)
 // apps/web 의 시험(questEventAssets.test.ts)이 적어 둔 파일이 모두 있는지 확인해요.
 import type { LocalizedText } from "./i18n";
 import type { MessageKey } from "./messages";
@@ -66,9 +71,9 @@ export const PRIZE_TIERS: readonly PrizeTier[] = [
     titleKey: "event.prize.excellent",
     valueKey: "event.prize.excellentValue",
     items: [
-      { id: "coaster", emoji: "🌊", labelKey: "event.prize.coaster", image: null },
-      { id: "crayon", emoji: "🖍️", labelKey: "event.prize.crayon", image: null },
-      { id: "chocolate", emoji: "🍫", labelKey: "event.prize.chocolate1", image: null },
+      { id: "pen-black", emoji: "🖊️", labelKey: "event.prize.penBlack", image: "pen-black.jpg" },
+      { id: "pen-white", emoji: "🖊️", labelKey: "event.prize.penWhite", image: "pen-white.jpg" },
+      { id: "pen-blue", emoji: "🖊️", labelKey: "event.prize.penBlue", image: "pen-blue.jpg" },
     ],
   },
   {
@@ -76,7 +81,7 @@ export const PRIZE_TIERS: readonly PrizeTier[] = [
     count: 5,
     titleKey: "event.prize.encouragement",
     valueKey: "event.prize.encouragementValue",
-    items: [{ id: "chocolate-3", emoji: "🍫", labelKey: "event.prize.chocolate3", image: null }],
+    items: [{ id: "keyholder", emoji: "⭐", labelKey: "event.prize.keyholder", image: "star-blue.jpg" }],
   },
 ];
 

@@ -30,7 +30,9 @@ const verifier: GoogleVerifier = {
   },
 };
 
-function setup(options: { model?: KikakushoModel; limits?: Partial<PublicLimits>; configured?: boolean; failingStore?: boolean; now?: () => number } = {}) {
+function setup(
+  options: { model?: KikakushoModel; limits?: Partial<PublicLimits>; configured?: boolean; failingStore?: boolean; now?: () => number; onRecorded?: KikakushoPublicDeps["onRecorded"] } = {},
+) {
   const logs: Record<string, unknown>[] = [];
   const prompts: { system: string; user: string }[] = [];
   const model: KikakushoModel = options.model ?? {
@@ -42,7 +44,7 @@ function setup(options: { model?: KikakushoModel; limits?: Partial<PublicLimits>
   const store = createMemoryEntryStore({ failing: options.failingStore });
   const limits: PublicLimits = { perUserHourly: 10, hourly: 60, daily: 200, ...options.limits };
   const kikakushoPublic: KikakushoPublicDeps | undefined =
-    options.configured === false ? undefined : { model, theme: THEME, limits, verifier, googleClientId: CLIENT_ID, entries: store, now: options.now };
+    options.configured === false ? undefined : { model, theme: THEME, limits, verifier, googleClientId: CLIENT_ID, entries: store, now: options.now, onRecorded: options.onRecorded };
   const app = createApp({ repo: createMemoryRepo([]), corsOrigins: [ORIGIN], log: (entry) => logs.push({ ...entry }), kikakushoPublic });
   return { app, logs, prompts, store };
 }
@@ -210,6 +212,27 @@ describe("POST /v1/kikakusho (웹의 버튼, Google 로그인)", () => {
     expect(res.status).toBe(200);
     expect(((await res.json()) as { recorded: boolean }).recorded).toBe(false);
     expect(logs.find((log) => log.msg === "quest entry save failed")).toMatchObject({ level: "error" });
+  });
+
+  it("응모로 남긴 뒤에만 onRecorded(근거 보고서의 일꾼)를 부르고, 응답에는 근거 보고서를 싣지 않아요", async () => {
+    const calls: unknown[] = [];
+    const { app } = setup({ onRecorded: (entry) => calls.push(entry) });
+    const res = await post(app, { hitokoto: HITOKOTO });
+    expect(calls).toEqual([{ eligibility: "ok" }]);
+    expect(Object.keys((await res.json()) as object).sort()).toEqual(["hitokoto", "kikakusho", "maskedInInput", "plainText", "recorded", "rulesVersion", "theme"]);
+
+    const failing = setup({ failingStore: true, onRecorded: (entry) => calls.push(entry) });
+    await post(failing.app, { hitokoto: HITOKOTO });
+    expect(calls).toHaveLength(1);
+
+    const throwing = setup({
+      onRecorded: () => {
+        throw new Error("runner is broken");
+      },
+    });
+    const ok = await post(throwing.app, { hitokoto: HITOKOTO });
+    expect(ok.status).toBe(200);
+    expect(throwing.logs.find((log) => log.msg === "onRecorded failed")).toMatchObject({ level: "error" });
   });
 
   it("AI 가 답하지 않으면 needs_review 이고, 운영팀에게 하는 이유는 싣지 않아요 (응모로는 남겨요)", async () => {

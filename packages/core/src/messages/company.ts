@@ -1,0 +1,77 @@
+// 기업용 화면 「企画書と根拠レポート」의 문구 (웹 /b2b/kikakusho/). 접속 코드로 열어요.
+// 보고서 · 기획서의 글은 AI 가 일본어로 써요 — 한국어 화면에서는 그 사실을 한 줄로 알려요.
+import type { LocalizedText } from "../i18n";
+
+export const company = {
+  "company.title": { ja: "企画書と根拠レポート", ko: "기획서와 근거 보고서" },
+  "company.badge": { ja: "企業の方向け", ko: "기업용" },
+  "company.lead": {
+    ja: "ひとことクエストで集まった企画書と、AIがウェブ検索で根拠を集めたレポートです。応募者の名前と連絡先は表示しません。",
+    ko: "한마디 퀘스트로 모인 기획서와, AI 가 웹 검색으로 근거를 모은 보고서예요. 응모자의 이름과 연락처는 보여 주지 않아요.",
+  },
+  "company.codeLabel": { ja: "アクセスコード", ko: "접속 코드" },
+  "company.codeHint": { ja: "運営チームからお知らせしたコードを入れてください。このタブを閉じると、コードは消えます。", ko: "운영팀이 알려 드린 코드를 넣어 주세요. 이 탭을 닫으면 코드는 지워져요." },
+  "company.codeEmpty": { ja: "コードを入れてください。", ko: "코드를 넣어 주세요." },
+  "company.codeSubmit": { ja: "見る", ko: "보기" },
+  "company.logout": { ja: "コードを消す", ko: "코드 지우기" },
+  "company.loading": { ja: "読み込んでいます…", ko: "불러오는 중이에요…" },
+  "company.counts": { ja: "企画書 {entries}件・根拠レポート {researched}件", ko: "기획서 {entries}건 · 근거 보고서 {researched}건" },
+  "company.empty": { ja: "まだ企画書がありません。", ko: "아직 기획서가 없어요." },
+  "company.more": { ja: "もっと見る", ko: "더 보기" },
+  "company.reload": { ja: "最新にする", ko: "새로 고침" },
+  "company.entrant": { ja: "応募者 {id}", ko: "응모자 {id}" },
+  "company.received": { ja: "受付 {date}", ko: "접수 {date}" },
+  "company.open": { ja: "企画書と根拠を見る", ko: "기획서와 근거 보기" },
+  "company.backToList": { ja: "一覧にもどる", ko: "목록으로" },
+  "company.themeLabel": { ja: "テーマ", ko: "테마" },
+  "company.hitokotoLabel": { ja: "ひとこと", ko: "한마디" },
+  "company.kikakushoTitle": { ja: "企画書", ko: "기획서" },
+  "company.addedNote": { ja: "「AIが足した案」は、応募者ではなくAIが足した文です。", ko: "「AI 가 보탠 안」은 응모자가 아니라 AI 가 보탠 문장이에요." },
+  "company.reportTitle": { ja: "根拠レポート", ko: "근거 보고서" },
+  "company.reportNote": {
+    ja: "AIがウェブ検索で集めた根拠です。数字や事例は、使う前に出典のページで確かめてください。「〔未確認〕」は、根拠が見つからなかったところです。",
+    ko: "AI 가 웹 검색으로 모은 근거예요. 숫자나 사례는 쓰기 전에 출처 페이지에서 확인해 주세요. 「〔未確認〕」는 근거를 찾지 못한 곳이에요.",
+  },
+  "company.reportLangNote": { ja: "レポートは日本語で作られます。", ko: "보고서와 기획서는 일본어로 만들어져요." },
+  "company.sources": { ja: "出典", ko: "출처" },
+  "company.searches": { ja: "ウェブ検索 {count}回", ko: "웹 검색 {count}번" },
+  "company.finishedAt": { ja: "作成 {date}", ko: "작성 {date}" },
+  "company.status.waiting": { ja: "調査待ち", ko: "조사 대기" },
+  "company.status.running": { ja: "調査中", ko: "조사 중" },
+  "company.status.done": { ja: "レポートあり", ko: "보고서 있음" },
+  "company.status.failed": { ja: "調査できず", ko: "조사 못 함" },
+  "company.status.skipped": { ja: "書き直し前", ko: "고치기 전" },
+  "company.statusNote.waiting": {
+    ja: "AIが根拠を調べる順番を待っています。1件に数分〜20分ほどかかります（1日に調べる件数には上限があります）。",
+    ko: "AI 가 근거를 조사할 차례를 기다리고 있어요. 1건에 몇 분~20분쯤 걸려요 (하루에 조사하는 건수에는 상한이 있어요).",
+  },
+  "company.statusNote.running": { ja: "AIが根拠を調べています。少ししてから、もう一度開いてください。", ko: "AI 가 근거를 조사하고 있어요. 잠시 뒤에 다시 열어 주세요." },
+  "company.statusNote.failed": { ja: "AIが根拠を調べられませんでした。運営チームが確認します。", ko: "AI 가 근거를 조사하지 못했어요. 운영팀이 확인해요." },
+  "company.statusNote.skipped": {
+    ja: "同じ応募者が、すぐあとに書き直した企画書があります。根拠は、書き直したほうで調べています。",
+    ko: "같은 응모자가 바로 뒤에 고쳐 쓴 기획서가 있어요. 근거는 고쳐 쓴 쪽으로 조사해요.",
+  },
+  "company.strength.strong": { ja: "根拠：強い", ko: "근거: 강함" },
+  "company.strength.medium": { ja: "根拠：ふつう", ko: "근거: 보통" },
+  "company.strength.weak": { ja: "根拠：弱い", ko: "근거: 약함" },
+  "company.strengthNote": {
+    ja: "根拠の強さはAIの目安です（強い＝公的なデータや複数の事例が直接支えている／ふつう＝近いデータや事例はある／弱い＝根拠がほとんど見つからない）。",
+    ko: "근거의 강도는 AI 의 기준이에요 (강함 = 공적 데이터나 여러 사례가 직접 뒷받침 / 보통 = 가까운 데이터나 사례는 있음 / 약함 = 근거를 거의 찾지 못함).",
+  },
+  "company.error.code": { ja: "アクセスコードがちがいます。", ko: "접속 코드가 달라요." },
+  "company.error.locked": {
+    ja: "コードのまちがいが続いたため、しばらく開けません。{minutes}分ほどあとに、もう一度お試しください。",
+    ko: "코드가 계속 틀려서 잠시 열 수 없어요. {minutes}분쯤 뒤에 다시 해 주세요.",
+  },
+  "company.error.off": { ja: "いまは、企業の方向けページを開いていません。", ko: "지금은 기업용 페이지를 열지 않았어요." },
+  "company.error.notFound": { ja: "この企画書は見つかりませんでした。", ko: "이 기획서를 찾지 못했어요." },
+  "company.error.network": {
+    ja: "サーバーにつながりませんでした。少ししてから、もう一度お試しください（サーバーが起きるまで1分ほどかかることがあります）。",
+    ko: "서버에 닿지 않았어요. 잠시 뒤에 다시 해 주세요 (서버가 깨어나는 데 1분쯤 걸릴 수 있어요).",
+  },
+  "company.dashboardTitle": { ja: "ひとことクエストの企画書と根拠", ko: "한마디 퀘스트의 기획서와 근거" },
+  "company.dashboardHint": {
+    ja: "実証で集まった企画書と、AIがウェブで集めた根拠レポート（アクセスコードが必要です）",
+    ko: "실증으로 모인 기획서와, AI 가 웹에서 모은 근거 보고서 (접속 코드가 필요해요)",
+  },
+} as const satisfies Record<string, LocalizedText>;

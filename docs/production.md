@@ -35,6 +35,8 @@
 | `POST /v1/admin/kikakusho` | (관리자) 한마디 → 기획서. `Authorization: Bearer <ADMIN_API_TOKEN>`, 본문 `{"hitokoto","theme"}` | `200` · `400` · `401` · `413` · `429` · `502` · `503`(설정 없음) |
 | `GET /v1/kikakusho` | (공개) 웹의 버튼을 쓸 수 있는지 · 테마 · Google 클라이언트 ID | `200` |
 | `POST /v1/kikakusho` | (공개) 한마디 → 기획서 + 퀘스트 응모 기록. `Authorization: Bearer <Google ID 토큰>`, 본문 `{"hitokoto"}`, 테마는 서버가 정해요. 사람 · 한 시간 · 하루 횟수 한도 | `200` · `400` · `401` · `413` · `429` · `502` · `503`(꺼짐) |
+| `GET /v1/company/kikakusho?limit=20&offset=0` | (기업용) 대상 기획서 목록 + 근거 보고서의 상태 · 강도. `Authorization: Bearer <COMPANY_ACCESS_CODE>`. 이름 · 메일은 싣지 않아요 | `200` · `400` · `401` · `429` · `503`(코드 설정 없음) |
+| `GET /v1/company/kikakusho/:id` | (기업용) 기획서 6칸 + AI 의 근거 보고서 · 출처 | `200` · `400` · `401` · `404` · `429` · `503` |
 
 - `limit` 은 1~50, `offset` 은 0~10000 이에요. 벗어나면 `400` 이에요.
 - 오류는 `{"error":{"code":"…","message":"…"}}` 모양이에요. `code` 는 `invalid_request` · `not_found` · `unavailable` · `internal` 이고, 관리자 주소에는 `unauthorized` · `rate_limited` · `upstream_error` 가 더 있어요.
@@ -148,6 +150,8 @@ Render 의 무료 Postgres 는 만든 지 30일 뒤에 만료돼서 쓰지 않�
 | `DB_AUTO_SETUP` | `1` | 처음 한 번 표를 만들어요. 이미 있으면 아무것도 하지 않아서 그대로 둬도 되고, 지워도 돼요 |
 | `ANTHROPIC_API_KEY` · `ADMIN_API_TOKEN` | (선택) | 관리자 주소 `POST /v1/admin/kikakusho` 를 켤 때만 ([ai-kikakusho.md](ai-kikakusho.md)) |
 | `KIKAKUSHO_PUBLIC` · `GOOGLE_CLIENT_ID` (+ `KIKAKUSHO_PUBLIC_*`) | (선택) | `on` 이고 Google 클라이언트 ID 가 있으면 웹의 버튼이 부르는 공개 주소 `POST /v1/kikakusho` 를 켜요 (`ANTHROPIC_API_KEY` 도 필요). 응모는 `quest` 스키마(db/quest.sql)에 남아요 ([ai-kikakusho.md](ai-kikakusho.md)) |
+| `KIKAKUSHO_RESEARCH_*` | (선택) | 근거 보고서: `ANTHROPIC_API_KEY` 가 있으면 기본으로 켜져요(`KIKAKUSHO_RESEARCH=off` 로 꺼요). 대상 기획서마다 Opus 5.5 · effort max · 웹 검색, 하루 30건까지. 결과는 `quest.research` ([ai-kikakusho.md](ai-kikakusho.md#근거-보고서-기업용-2026-11-30-추가)) |
+| `COMPANY_ACCESS_CODE` | (선택) | 비밀값 (24자 이상, `openssl rand -hex 16`). 있으면 기업용 주소 `GET /v1/company/kikakusho` 를 켜요. 웹의 `/b2b/kikakusho/` 에서 이 코드로 봐요 |
 
 **직접 연결 주소를 쓰는 까닭**: 서버는 연결마다 `SET` 으로 읽기 전용 · 시간 제한을 걸어요. Neon 의 풀러(`-pooler`) 주소는 트랜잭션마다 실제 연결을 바꿔서 `SET` 이 유지되지 않아요. 이 서버는 연결을 5개까지만 열어서 직접 연결로 충분해요.
 

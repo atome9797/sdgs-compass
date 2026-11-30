@@ -3,7 +3,7 @@ import { MESSAGES } from "@sdgs-compass/core/messages";
 import { activeTabId, ADMIN_TABS, B2B_TABS, B2C_TABS, LAB_TABS, tabsFor } from "./nav";
 import { ALL_CHALLENGES, APPLICANT_FILTERS, KPI_TARGETS, parseApplicantFilter } from "@sdgs-compass/core/selectors";
 import {
-  ADMIN_PATHS, areaOf, applicantsHref, b2bResearchHref, networkCompanyHref, networkHref, networkNewHref, workRequestHref, buildHref, certificateHref, challengeHref, DASHBOARD_ANCHORS, feedHref, guardRedirect, homeFor, impactHref, impactSummaryHref, isAdminPath, labHref,
+  ADMIN_PATHS, areaOf, applicantsHref, b2bResearchHref, companyKikakushoHref, networkCompanyHref, networkHref, networkNewHref, workRequestHref, buildHref, certificateHref, challengeHref, DASHBOARD_ANCHORS, feedHref, guardRedirect, homeFor, impactHref, impactSummaryHref, isAdminPath, labHref,
   labRequestHref, normalizeBasePath, normalizePath, parseSdgParam, postNewHref, receiptHref, researchNewHref, ROUTES, searchHref, shareHref, stripBasePath, submitHref, withBase,
 } from "./routes";
 
@@ -66,6 +66,16 @@ describe("リワード残高 (#25)", () => {
     expect(guardRedirect("/wallet/", "b2b")).toBe("/b2b/");
     expect(guardRedirect("/sdgs-compass/wallet/", "b2b", "/sdgs-compass")).toBe("/b2b/");
     expect(activeTabId(B2C_TABS, "/wallet/")).toBe("impact");
+  });
+});
+
+describe("기업용 「企画書と根拠レポート」(실데이터)", () => {
+  it("주소는 /b2b/kikakusho/ (상세는 ?id=) 이고, 기업 영역 · 대시보드 탭이에요", () => {
+    expect(companyKikakushoHref()).toBe("/b2b/kikakusho/");
+    expect(companyKikakushoHref("0a000000-0000-4000-8000-000000000001")).toBe("/b2b/kikakusho/?id=0a000000-0000-4000-8000-000000000001");
+    expect(areaOf(companyKikakushoHref("x"))).toBe("b2b");
+    expect(guardRedirect("/b2b/kikakusho/", "b2b")).toBeNull();
+    expect(guardRedirect("/b2b/kikakusho/", "b2c")).toBe("/home/");
   });
 });
 

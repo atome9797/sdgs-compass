@@ -7,8 +7,11 @@ import { applySessionSetup } from "./dbSession";
 import { type KikakushoConfig, loadKikakushoConfig } from "./kikakusho/config";
 import { createClaudeModel } from "./kikakusho/generate";
 import { createGoogleVerifier } from "./kikakusho/googleAuth";
+import { createClaudeResearchModel } from "./kikakusho/research";
 import { createPgRepo } from "./pgRepo";
 import { createPgEntryStore } from "./questEntries";
+import { type ResearchRunner, createResearchRunner } from "./researchRunner";
+import { createPgResearchStore } from "./researchStore";
 
 function log(entry: Readonly<Record<string, unknown>>): void {
   // 한 줄에 JSON 하나. 호스팅의 로그 수집기가 그대로 읽을 수 있어요
@@ -48,7 +51,21 @@ function main(): void {
   // 한마디 → 기획서 AI (docs/ai-kikakusho.md)
   // - 관리자 주소: API 키와 관리자 토큰이 둘 다 있을 때만
   // - 공개 주소(웹의 버튼, Google 로그인): API 키 · GOOGLE_CLIENT_ID 가 있고 KIKAKUSHO_PUBLIC=on 일 때만
+  // - 근거 보고서: API 키가 있고 KIKAKUSHO_RESEARCH 가 off 가 아닐 때. 대상 기획서마다 한 건씩, 하루 상한까지
+  // - 기업용 화면(기획서 + 근거 보고서): COMPANY_ACCESS_CODE 가 있을 때만
   const model = ai.apiKey !== null ? createClaudeModel({ apiKey: ai.apiKey, model: ai.model, effort: ai.effort }) : null;
+  const researchStore = createPgResearchStore(pool);
+  const research = ai.research;
+  const runner: ResearchRunner | null =
+    ai.apiKey !== null && research.enabled
+      ? createResearchRunner({
+          store: researchStore,
+          model: createClaudeResearchModel({ apiKey: ai.apiKey, model: research.model, effort: research.effort, maxSearches: research.maxSearches }),
+          settings: { dailyLimit: research.dailyLimit, settleMinutes: research.settleMinutes },
+          effort: research.effort,
+          log,
+        })
+      : null;
   const kikakusho: KikakushoDeps | undefined = model !== null && ai.adminToken !== null ? { model, adminToken: ai.adminToken, hourlyLimit: ai.hourlyLimit } : undefined;
   const kikakushoPublic: KikakushoPublicDeps | undefined =
     model !== null && ai.publicEnabled && ai.googleClientId !== null
@@ -59,8 +76,11 @@ function main(): void {
           verifier: createGoogleVerifier({ clientId: ai.googleClientId }),
           googleClientId: ai.googleClientId,
           entries: createPgEntryStore(pool),
+          // 대상 기획서가 들어오면 일꾼을 깨워요 (차례는 settle 분 뒤 — DB 가 정해요)
+          onRecorded: runner ? ({ eligibility }) => (eligibility === "ok" ? runner.wake() : undefined) : undefined,
         }
       : undefined;
+  const company = ai.companyAccessCode !== null ? { reader: researchStore, accessCode: ai.companyAccessCode } : undefined;
   log({
     at: new Date().toISOString(),
     msg: "kikakusho",
@@ -74,10 +94,21 @@ function main(): void {
     const missing = [model === null ? "ANTHROPIC_API_KEY" : null, ai.googleClientId === null ? "GOOGLE_CLIENT_ID" : null].filter(Boolean).join(" · ");
     log({ at: new Date().toISOString(), level: "error", msg: `KIKAKUSHO_PUBLIC=on 이지만 ${missing} 가 없어서 공개 주소는 꺼져 있어요` });
   }
+  log({
+    at: new Date().toISOString(),
+    msg: "research",
+    enabled: runner !== null,
+    ...(runner !== null
+      ? { model: research.model, effort: research.effort, dailyLimit: research.dailyLimit, maxSearches: research.maxSearches, settleMinutes: research.settleMinutes }
+      : {}),
+    company: company !== undefined,
+  });
 
-  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho, kikakushoPublic });
+  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho, kikakushoPublic, company });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
     log({ at: new Date().toISOString(), msg: "listening", host: info.address, port: info.port, env: config.env });
+    // 밀린 근거 보고서가 있으면 이어서 해요
+    runner?.start();
   });
 
   let closing = false;
@@ -85,8 +116,10 @@ function main(): void {
     if (closing) return;
     closing = true;
     log({ at: new Date().toISOString(), msg: "shutting down", signal });
+    // 하던 근거 보고서는 멈추고 다시 차례를 기다리게 한 뒤(DB 에 한 줄), 연결을 닫아요
+    const stopped = runner ? runner.stop().catch(() => {}) : Promise.resolve();
     server.close(() => {
-      pool.end().finally(() => process.exit(0));
+      stopped.finally(() => pool.end().finally(() => process.exit(0)));
     });
     // 10초 안에 끝나지 않으면 강제로 끝내요
     setTimeout(() => process.exit(1), 10_000).unref();

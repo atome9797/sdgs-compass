@@ -7,9 +7,10 @@ import type { PublicLimits } from "./kikakusho/config";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
 import { renderPlainText } from "./kikakusho/render";
-import { MAX_HITOKOTO_LENGTH, SELF_AI_NOTE } from "./kikakusho/rules";
+import { type Eligibility, MAX_HITOKOTO_LENGTH, SELF_AI_NOTE } from "./kikakusho/rules";
 import type { EntryStore } from "./questEntries";
 import type { ApiRepo } from "./repo";
+import type { CompanyReader } from "./researchStore";
 
 /** 한마디 → 기획서 AI (관리자 전용). 없으면 그 주소는 503 이에요 */
 export interface KikakushoDeps {
@@ -35,6 +36,17 @@ export interface KikakushoPublicDeps {
   readonly googleClientId: string;
   /** 응모 기록 (한마디 · 기획서 + 이름 · 메일) */
   readonly entries: EntryStore;
+  /** 응모로 남긴 뒤에 불러요 (근거 보고서의 일꾼을 깨워요). 여기서 던져도 응답은 그대로예요 */
+  readonly onRecorded?: (entry: { readonly eligibility: Eligibility }) => void;
+  /** 시험에서 시계를 바꿔 끼워요 */
+  readonly now?: () => number;
+}
+
+/** 기업용 화면: 대상 기획서와 근거 보고서를 읽어요 (접속 코드). 없으면 그 주소는 503 이에요 */
+export interface CompanyDeps {
+  readonly reader: CompanyReader;
+  /** 접속 코드. 요청은 `Authorization: Bearer <코드>` 로 보내요 */
+  readonly accessCode: string;
   /** 시험에서 시계를 바꿔 끼워요 */
   readonly now?: () => number;
 }
@@ -47,6 +59,7 @@ export interface AppDeps {
   readonly log?: (entry: Readonly<Record<string, unknown>>) => void;
   readonly kikakusho?: KikakushoDeps;
   readonly kikakushoPublic?: KikakushoPublicDeps;
+  readonly company?: CompanyDeps;
 }
 
 export const MAX_PAGE_SIZE = 50;
@@ -60,6 +73,11 @@ export const MAX_KIKAKUSHO_BODY_BYTES = 8 * 1024;
 export const MAX_PUBLIC_KIKAKUSHO_BODY_BYTES = 4 * 1024;
 /** 앱 · 웹의 버튼이 부르는 공개 주소 */
 export const PUBLIC_KIKAKUSHO_PATH = "/v1/kikakusho";
+/** 기업용 화면이 부르는 주소 (목록 · /:id 상세) */
+export const COMPANY_KIKAKUSHO_PATH = "/v1/company/kikakusho";
+/** 접속 코드를 틀린 횟수가 15분에 이만큼이면, 그 15분이 끝날 때까지 모두 막아요 (코드를 맞혀 보는 것을 늦춰요) */
+export const COMPANY_MAX_FAILURES = 20;
+const COMPANY_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
@@ -184,7 +202,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // 허용한 주소의 브라우저만 읽을 수 있어요. 목록에 없으면 CORS 머리말을 붙이지 않아요(브라우저가 막아요).
   // 브라우저에는 읽기(GET)와, 웹의 「企画書にする」 버튼이 부르는 공개 주소의 POST 만 열어요.
-  // 머리말은 Content-Type 과 Authorization(Google 로그인의 ID 토큰)만 받고, 쿠키는 받지 않아요.
+  // 머리말은 Content-Type 과 Authorization(Google 로그인의 ID 토큰 · 기업용 화면의 접속 코드)만 받고, 쿠키는 받지 않아요.
   // (관리자용 POST /v1/admin/kikakusho 는 브라우저가 아닌 곳 — 명령줄 · 서버 — 에서 부르는 주소라 POST 를 열지 않아요)
   app.use(
     cors({
@@ -373,6 +391,14 @@ export function createApp(deps: AppDeps): Hono {
         recorded = false;
         log({ at: new Date().toISOString(), level: "error", msg: "quest entry save failed", error: error instanceof Error ? error.name : "unknown" });
       }
+      if (recorded && open.onRecorded) {
+        // 근거 보고서는 응모자에게 보여 주지 않아요: 일꾼만 깨우고, 응답은 그대로예요
+        try {
+          open.onRecorded({ eligibility: k.eligibility });
+        } catch (error) {
+          log({ at: new Date().toISOString(), level: "error", msg: "onRecorded failed", error: error instanceof Error ? error.name : "unknown" });
+        }
+      }
 
       log({
         at: new Date(started).toISOString(),
@@ -405,6 +431,48 @@ export function createApp(deps: AppDeps): Hono {
       });
     },
   );
+
+  // 기업용 화면: 대상(ok) 기획서와 근거 보고서 (접속 코드 = Authorization: Bearer)
+  // - 응모자의 이름 · 메일은 보내지 않아요 (응모자는 「A1B2C3」 같은 표시로만 구별해요)
+  // - 접속 코드를 틀린 횟수가 많으면 잠시 모두 막아요. 기록에는 코드 · 내용을 남기지 않아요
+  const company = deps.company;
+  const companyFailures = createWindowLimiter(COMPANY_MAX_FAILURES, COMPANY_FAILURE_WINDOW_MS, company?.now ?? Date.now);
+  const companyGate = (c: Context): Response | null => {
+    if (!company) return c.json(errorBody("unavailable", "company access is not configured"), 503);
+    const wait = companyFailures.wait();
+    if (wait > 0) {
+      c.header("Retry-After", String(wait));
+      return c.json({ error: { code: "rate_limited", message: "too many wrong access codes; try again later", retryAfter: wait } }, 429);
+    }
+    if (!bearerMatches(c.req.header("Authorization"), company.accessCode)) {
+      companyFailures.take();
+      log({ at: new Date().toISOString(), msg: "company_auth_failed" });
+      c.header("WWW-Authenticate", 'Bearer realm="company"');
+      return c.json(errorBody("unauthorized", "a valid company access code is required"), 401);
+    }
+    return null;
+  };
+
+  app.get(COMPANY_KIKAKUSHO_PATH, async (c) => {
+    const denied = companyGate(c);
+    if (denied || !company) return denied ?? c.json(errorBody("unavailable", "company access is not configured"), 503);
+    const limit = intParam(c.req.query("limit"), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);
+    const offset = intParam(c.req.query("offset"), 0, 0, MAX_OFFSET);
+    if (limit === null) return c.json(errorBody("invalid_request", `limit must be an integer from 1 to ${MAX_PAGE_SIZE}`), 400);
+    if (offset === null) return c.json(errorBody("invalid_request", `offset must be an integer from 0 to ${MAX_OFFSET}`), 400);
+    const page = await company.reader.list({ limit, offset });
+    return c.json({ items: page.items, limit, offset, hasMore: page.hasMore, counts: page.counts });
+  });
+
+  app.get(`${COMPANY_KIKAKUSHO_PATH}/:id`, async (c) => {
+    const denied = companyGate(c);
+    if (denied || !company) return denied ?? c.json(errorBody("unavailable", "company access is not configured"), 503);
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.json(errorBody("invalid_request", "id must be a UUID"), 400);
+    const entry = await company.reader.get(id.toLowerCase());
+    if (entry === null) return c.json(errorBody("not_found", "kikakusho not found"), 404);
+    return c.json(entry);
+  });
 
   app.notFound((c) => c.json(errorBody("not_found", "no such route"), 404));
 

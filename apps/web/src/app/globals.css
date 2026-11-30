@@ -1105,3 +1105,17 @@ a.chip { text-decoration: none; }
 .kikakusho-google:empty { min-height: 0; }
 .kikakusho-account { padding: 4px 2px; }
 .kikakusho-account .link-more { background: none; border: 0; padding: 0; min-height: var(--tap); }
+
+/* 기업용 「企画書と根拠レポート」(실데이터 · 접속 코드) */
+.company-item__title { font-size: var(--fs-md); font-weight: 800; line-height: 1.5; color: var(--text); }
+.company-item__title:hover { color: var(--primary-dark); }
+.company-report { display: flex; flex-direction: column; gap: 8px; line-height: 1.75; overflow-wrap: anywhere; }
+.company-report h3 { font-size: var(--fs-md); font-weight: 800; margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--primary); }
+.company-report h3:first-child { margin-top: 0; }
+.company-report ul { list-style: disc; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.company-cite { font-size: 0.72em; line-height: 0; margin-left: 1px; }
+.company-cite a { font-weight: 700; }
+.company-sources { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.company-sources li:target { background: var(--primary-soft); border-radius: 6px; }
+.company-sources__n { font-weight: 800; margin-right: 6px; color: var(--text-muted); }
+.company-logout { background: none; border: 0; padding: 0; color: var(--text-muted); cursor: pointer; }

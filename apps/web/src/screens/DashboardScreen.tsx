@@ -2,6 +2,7 @@
 
 // B2B 관리자(SCR-06) 대시보드: 환영 · KPI 5개 · 챌린지 관리 · 상금 지급(기업이 수상 팀에 직접) · 수수료(상금·연구 의뢰비의 10%, 최저 ¥6,000 — 인턴 채용은 무료)
 // #33 KPI 카드는 링크예요: 응모자·심사(모든 과제 + 상태 필터 — 주소에 남아요) 또는 이 화면 안의 칸(#b2b-challenges · #b2b-fees)으로 가요.
+// 「ひとことクエストの企画書と根拠」: 과제 관리 아래에 실데이터 화면(/b2b/kikakusho/, 접속 코드)으로 가는 카드.
 // 연구 의뢰: 과제 관리 아래에 한 줄 요약(모집 중 · 연구 중 · 확인 대기)과 「研究依頼を見る」 — 확인 대기가 있으면 노란 안내예요.
 import Link from "next/link";
 import { useMemo, type ReactNode } from "react";
@@ -11,7 +12,7 @@ import { selectNetworkSummary } from "@sdgs-compass/core/networkView";
 import { selectB2bResearch } from "@sdgs-compass/core/researchView";
 import { selectPrizePayments, type PrizePaymentsVM } from "@sdgs-compass/core/walletView";
 import { Banner, ButtonLink, Empty, Section, Tag } from "@/components/ui";
-import { applicantsHref, b2bResearchHref, buildHref, DASHBOARD_ANCHORS, networkHref, ROUTES } from "@/lib/routes";
+import { applicantsHref, b2bResearchHref, buildHref, companyKikakushoHref, DASHBOARD_ANCHORS, networkHref, ROUTES } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 
 /** 숫자 카드 하나: 카드 전체가 링크(키보드·스크린 리더는 「숫자 + 갈 곳」 이름으로), 오른쪽의 › 가 누를 수 있다는 표시예요 */
@@ -236,6 +237,16 @@ export function DashboardScreen() {
             ))}
           </ul>
         )}
+      </Section>
+
+      {/* 실데이터: 퀘스트로 모인 기획서와 AI 의 근거 보고서 (접속 코드가 있는 기업만 열 수 있어요) */}
+      <Section title={t("company.dashboardTitle")} hint={t("company.dashboardHint")} action={<Tag tone="info">{t("company.badge")}</Tag>}>
+        <div className="card card--pad row row--between">
+          <p className="strong">🔎 {t("company.title")}</p>
+          <ButtonLink href={companyKikakushoHref()} variant="secondary" size="sm">
+            {t("company.open")} ›
+          </ButtonLink>
+        </div>
       </Section>
 
       <Section title={t("research.b2b.title")} hint={t("research.b2b.intro")}>

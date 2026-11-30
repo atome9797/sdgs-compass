@@ -40,3 +40,41 @@ CREATE TABLE IF NOT EXISTS quest.entries (
 
 CREATE INDEX IF NOT EXISTS entries_entrant_created_idx ON quest.entries (entrant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS entries_created_idx ON quest.entries (created_at DESC);
+
+-- ----------------------------------------------------------------------------
+-- 근거 보고서 (2026-11-30 추가): 대상(ok)인 기획서마다 AI(Claude + 웹 검색)가 근거 · 자료를 모아 써요.
+-- 기업용 화면(접속 코드)에서만 보여요. 응모자에게는 보이지 않고, 이름 · 메일은 기업에게 보내지 않아요.
+-- 줄이 없는 ok 기획서 = 아직 조사하지 않은 것. 서버가 하나씩 꺼내서 조사해요 (apps/api/src/researchStore.ts).
+-- 기획서(quest.entries)를 지우면 함께 지워져요.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quest.research (
+  entry_id       uuid PRIMARY KEY REFERENCES quest.entries(id) ON DELETE CASCADE,
+  -- queued: 다시 할 차례를 기다려요 · running: 조사 중 · done: 끝 · failed: 조사하지 못했어요
+  -- skipped: 같은 사람이 곧바로 고쳐 쓴 새 기획서가 있어서 새 것만 조사했어요
+  -- hidden: 운영팀이 뺀 것 (시험 응모 등) — 조사하지 않고, 기업용 화면에도 보이지 않아요
+  status         text NOT NULL CHECK (status IN ('queued', 'running', 'done', 'failed', 'skipped', 'hidden')),
+  attempts       integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  -- 이때부터 (다시) 해요. 실패한 뒤에는 잠깐 쉬어요
+  run_after      timestamptz NOT NULL DEFAULT now(),
+  started_at     timestamptz,
+  finished_at    timestamptz,
+  model          text,
+  effort         text,
+  -- 근거의 강도 (AI 의 판단)
+  strength       text CHECK (strength IN ('strong', 'medium', 'weak')),
+  -- 보고서 (일본어. 「## 見出し」 · 「- 箇条書き」 · 출처 번호 [1])
+  report         text CHECK (report IS NULL OR char_length(report) <= 20000),
+  -- 출처 [{ "n": 1, "url": "https://…", "title": "…" }]
+  sources        jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(sources) = 'array'),
+  searches       integer NOT NULL DEFAULT 0,
+  input_tokens   bigint NOT NULL DEFAULT 0,
+  output_tokens  bigint NOT NULL DEFAULT 0,
+  -- 실패의 종류만 남겨요 (내용 · 요청은 남기지 않아요)
+  error          text,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS research_status_run_after_idx ON quest.research (status, run_after);
+CREATE INDEX IF NOT EXISTS research_started_idx ON quest.research (started_at);
+CREATE INDEX IF NOT EXISTS entries_ok_created_idx ON quest.entries (created_at) WHERE eligibility = 'ok';

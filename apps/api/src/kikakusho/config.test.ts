@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError } from "../config";
-import { DEFAULT_KIKAKUSHO_MODEL, DEFAULT_PUBLIC_LIMITS, loadKikakushoConfig } from "./config";
+import { DEFAULT_KIKAKUSHO_MODEL, DEFAULT_PUBLIC_LIMITS, DEFAULT_RESEARCH, loadKikakushoConfig } from "./config";
+import { DEFAULT_RESEARCH_MODEL } from "./research";
 import { DEFAULT_THEME } from "./rules";
 
 // 시험의 키 · 토큰은 가짜 값이에요
 const TOKEN = "0123456789abcdef0123456789abcdef";
+const COMPANY_CODE = "company-code-0123456789abcdef";
+const RESEARCH_DEFAULTS = { enabled: true, model: DEFAULT_RESEARCH_MODEL, effort: "max", ...DEFAULT_RESEARCH };
 
 describe("loadKikakushoConfig", () => {
   it("아무것도 없으면 AI 는 꺼진 채(키 · 토큰 null)로 기본값", () => {
@@ -18,6 +21,8 @@ describe("loadKikakushoConfig", () => {
       publicTheme: DEFAULT_THEME,
       publicLimits: DEFAULT_PUBLIC_LIMITS,
       googleClientId: null,
+      research: RESEARCH_DEFAULTS,
+      companyAccessCode: null,
     });
   });
 
@@ -32,6 +37,8 @@ describe("loadKikakushoConfig", () => {
       publicTheme: DEFAULT_THEME,
       publicLimits: DEFAULT_PUBLIC_LIMITS,
       googleClientId: null,
+      research: RESEARCH_DEFAULTS,
+      companyAccessCode: null,
     });
   });
 
@@ -61,6 +68,43 @@ describe("loadKikakushoConfig", () => {
     expect(() => loadKikakushoConfig({ GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com.evil.example" })).toThrow(ConfigError);
     expect(() => loadKikakushoConfig({ KIKAKUSHO_PUBLIC_HOURLY_LIMIT: "1001" })).toThrow(ConfigError);
     expect(() => loadKikakushoConfig({ KIKAKUSHO_PUBLIC_DAILY_LIMIT: "-1" })).toThrow(ConfigError);
+  });
+
+  it("근거 보고서: 기본은 켜짐 · Opus · max · 하루 30건, 끄거나 바꿀 수 있어요", () => {
+    expect(loadKikakushoConfig({}).research).toEqual({ enabled: true, model: "claude-opus-5-5", effort: "max", dailyLimit: 30, maxSearches: 8, settleMinutes: 10 });
+    const config = loadKikakushoConfig({
+      KIKAKUSHO_RESEARCH: "off",
+      KIKAKUSHO_RESEARCH_MODEL: "claude-sonnet-5-5",
+      KIKAKUSHO_RESEARCH_EFFORT: "xhigh",
+      KIKAKUSHO_RESEARCH_DAILY_LIMIT: "5",
+      KIKAKUSHO_RESEARCH_MAX_SEARCHES: "4",
+      KIKAKUSHO_RESEARCH_SETTLE_MINUTES: "0",
+    });
+    expect(config.research).toEqual({ enabled: false, model: "claude-sonnet-5-5", effort: "xhigh", dailyLimit: 5, maxSearches: 4, settleMinutes: 0 });
+    for (const bad of [
+      { KIKAKUSHO_RESEARCH: "maybe" },
+      { KIKAKUSHO_RESEARCH_MODEL: "gpt-x" },
+      { KIKAKUSHO_RESEARCH_EFFORT: "ultra" },
+      { KIKAKUSHO_RESEARCH_DAILY_LIMIT: "0" },
+      { KIKAKUSHO_RESEARCH_MAX_SEARCHES: "21" },
+      { KIKAKUSHO_RESEARCH_SETTLE_MINUTES: "121" },
+    ]) {
+      expect(() => loadKikakushoConfig(bad)).toThrow(ConfigError);
+    }
+  });
+
+  it("기업용 화면의 접속 코드: 24자 이상, 빈칸 없이. 오류 문장에 코드를 싣지 않아요", () => {
+    expect(loadKikakushoConfig({ COMPANY_ACCESS_CODE: ` ${COMPANY_CODE} ` }).companyAccessCode).toBe(COMPANY_CODE);
+    expect(loadKikakushoConfig({ COMPANY_ACCESS_CODE: "" }).companyAccessCode).toBeNull();
+    for (const bad of ["short-code", "has space in the middle of it!!"]) {
+      try {
+        loadKikakushoConfig({ COMPANY_ACCESS_CODE: bad });
+        expect.unreachable();
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        expect((error as Error).message).not.toContain(bad);
+      }
+    }
   });
 
   it("틀린 값이면 멈춰요", () => {

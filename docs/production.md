@@ -121,6 +121,8 @@ API_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/sdgs_compass_a
 
 Render 의 무료 Postgres 는 만든 지 30일 뒤에 만료돼서 쓰지 않아요.
 
+**깨워 두기**: GitHub Actions(`.github/workflows/keep-render-awake.yml`)가 12월 5일(일본 · 한국 시간)까지 10분마다 `/healthz` 를 불러서 API 가 잠들지 않게 해요. 12월 6일부터는 아무것도 하지 않아요. 11/30~12/5 동안 약 150시간이라, 같은 워크스페이스의 다른 무료 서비스와 합쳐도 한 달 750시간에 넉넉히 들어가요 (넘으면 모든 무료 웹 서비스가 다음 달까지 멈춰요). 오래 깨워 둬야 할 때는 Render 가 권하는 유료 인스턴스(Starter, 잠들지 않음)로 옮겨요. 다 쓴 뒤에는 Actions 탭에서 그 워크플로를 Disable 해요.
+
 ### Render 설정
 
 | 항목 | 값 |

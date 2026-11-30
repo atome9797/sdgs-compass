@@ -1,0 +1,41 @@
+# Render 무료 웹 서비스(운영 서버 API)는 15분 동안 요청이 없으면 잠들어요.
+# 12월 5일(일본 · 한국 시간)까지 10분마다 /healthz 를 불러서 깨워 둬요. 12월 6일부터는 아무것도 하지 않아요.
+# - DB 를 보지 않는 /healthz 만 불러요 (Neon DB 는 깨우지 않아요)
+# - 11/30~12/5 동안 약 150시간 (Render 무료 시간 750시간은 워크스페이스 전체가 한 달에 나눠 써요) — docs/production.md 「무료로 배포하기」
+# - 다 쓴 뒤에는 Actions 탭에서 이 워크플로를 Disable 하거나 이 파일을 지워요
+# - GitHub 의 예약 실행은 몇 분 늦을 수 있어서, 15분이 아니라 10분 간격으로 둬요
+name: Render 깨우기 (12/5까지)
+
+on:
+  schedule:
+    # 정각을 피해서 2분부터 10분마다
+    - cron: "2-59/10 * * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: keep-render-awake
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: /healthz 부르기
+        env:
+          URL: https://sdgs-compass-api.onrender.com/healthz
+          UNTIL: "20261205"
+        run: |
+          today=$(TZ=Asia/Tokyo date +%Y%m%d)
+          if [ "$today" -gt "$UNTIL" ]; then
+            echo "깨우는 기간(${UNTIL}까지)이 지났어요. Actions 탭에서 이 워크플로를 Disable 하거나 파일을 지워 주세요"
+            exit 0
+          fi
+          # 깨어나는 데 1분쯤 걸릴 수 있어서 넉넉히 기다려요. 실패해도 경고만 남기고 끝내요 (메일이 쏟아지지 않게)
+          if curl --silent --show-error --fail --max-time 90 --retry 2 --retry-delay 10 "$URL"; then
+            echo
+          else
+            echo "::warning::Render 서버가 답하지 않았어요 ($URL)"
+          fi

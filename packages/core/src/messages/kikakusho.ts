@@ -84,6 +84,15 @@ export const kikakusho = {
   "kikakusho.copyFail": { ja: "コピーできませんでした。企画書の文字を選んでコピーしてください。", ko: "복사하지 못했어요. 기획서 글자를 선택해서 복사해 주세요." },
   "kikakusho.retry": { ja: "書き直して、もう一度", ko: "고쳐 써서 다시 하기" },
 
+  // 응모를 마친 화면 (대상 · 기록됨 · 응모 기간 안일 때): 「応募完了！」 → 「完了」 단추로 홈. 확인 메시지는 「メッセージ」에도 남아요
+  "kikakusho.submitted.title": { ja: "応募完了！", ko: "응모 완료!" },
+  "kikakusho.submitted.lead": { ja: "ひとことクエスト #01 に、企画書を応募しました。", ko: "한마디 퀘스트 #01 에 기획서를 응모했어요." },
+  "kikakusho.submitted.at": { ja: "受付：{date}", ko: "접수: {date}" },
+  "kikakusho.submitted.inbox": { ja: "応募したことは「メッセージ」でいつでも確かめられます。", ko: "응모한 것은 「메시지」에서 언제든 확인할 수 있어요." },
+  "kikakusho.submitted.inboxLink": { ja: "メッセージを見る", ko: "메시지 보기" },
+  "kikakusho.submitted.deviceNote": { ja: "※ メッセージは、この端末のこのブラウザに保存されます。", ko: "※ 메시지는 이 기기의 이 브라우저에 저장돼요." },
+  "kikakusho.submitted.done": { ja: "完了", ko: "완료" },
+
   "kikakusho.result.no_method": {
     ja: "「どうやって減らすか」が書かれていないので、企画書にできませんでした。やり方を1つ足して、もう一度ためしてください。",
     ko: "「어떻게 줄일지」가 없어서 기획서로 만들지 못했어요. 방법을 하나 더해서 다시 해 보세요.",

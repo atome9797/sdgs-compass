@@ -3,7 +3,9 @@
 // 한마디 → 기획서 (AI · 試験版, /kikakusho/write/ — 이벤트 소개 /kikakusho/ 의 「ひとことを書く」에서 와요): Google 로 로그인하고 한마디를 쓴 뒤 「企画書にする」를 누르면, 운영 서버가 Claude 로 6칸 기획서를 만들어요.
 // 따로 입력하는 것은 없어요 — 이름은 Google 계정의 프로필 이름 그대로, 메일은 입상 연락에만 써요. 만든 기획서는 퀘스트 응모로 남아요.
 // 규칙(6칸 모양 · 테마 고정)과 횟수 한도는 서버가 지키고(docs/ai-kikakusho.md), 이 화면은 로그인 · 보내기 · 그리기만 해요.
-// 로그인(ID 토큰)은 이 탭에서만 기억해요. 한마디 · 결과는 브라우저에 저장하지 않아요.
+// 로그인(ID 토큰)은 이 탭에서만 기억해요. 결과(기획서)는 브라우저에 저장하지 않아요.
+// 응모를 마치면(대상 · 기록됨 · 응모 기간 안) 「応募完了！」 화면 → 「完了」 단추로 홈. 확인 메시지(시각 · 한마디 · ③)는 이 기기의 「メッセージ」에 남겨요(lib/questNotices.ts).
+import Link from "next/link";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   HITOKOTO_MAX,
@@ -21,21 +23,24 @@ import {
   type KikakushoStatus,
   type KikakushoView,
 } from "@sdgs-compass/core/kikakusho";
+import type { Locale } from "@sdgs-compass/core/i18n";
 import type { TFunction } from "@sdgs-compass/core/messages";
-import { eventPhase } from "@sdgs-compass/core/questEvent";
-import { Banner, Button, Counter, Field, ScreenHead, Tag } from "@/components/ui";
+import { QUEST_EVENT, eventPhase } from "@sdgs-compass/core/questEvent";
+import { Banner, Button, ButtonLink, Counter, Field, ScreenHead, Tag } from "@/components/ui";
 import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
-import { LoginLoading, WritingDialog } from "@/components/KikakushoLoading";
+import { Compass, LoginLoading, WritingDialog } from "@/components/KikakushoLoading";
 import { browserClipboardEnv, copyText } from "@/lib/clipboard";
 import { browserSessionStorage, clearLogin, decodeIdToken, isFresh, loadGoogleIdentity, loadLogin, saveLogin, type GoogleLogin } from "@/lib/googleLogin";
 import { fetchWithSignal, webApiBaseUrl } from "@/lib/kikakushoApi";
 import { FINISH_MS } from "@/lib/kikakushoLoading";
+import { formatSubmittedAt } from "@/lib/questNotices";
+import { useQuestNotices } from "@/lib/useQuestNotices";
 import { buildHref, ROUTES } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 
-/** loading 의 finished = 답이 와서 「完了！」를 잠깐 보여 주는 중 */
-type Phase = { kind: "idle" } | { kind: "loading"; finished: boolean } | { kind: "done"; view: KikakushoView } | { kind: "error"; text: string };
+/** loading 의 finished = 답이 와서 「完了！」를 잠깐 보여 주는 중. done 의 submittedAt = 응모를 마쳤으면 그 시각(ISO) → 「応募完了！」 화면 */
+type Phase = { kind: "idle" } | { kind: "loading"; finished: boolean } | { kind: "done"; view: KikakushoView; submittedAt: string | null } | { kind: "error"; text: string };
 type Notice = { tone: "success" | "danger"; text: string } | null;
 /** idle = 아직 준비 중 (스크립트를 불러오는 중) */
 type GisState = "idle" | "ready" | "failed";
@@ -65,7 +70,7 @@ function RecordedNote({ recorded, t }: { recorded: boolean; t: TFunction }) {
   return recorded ? <Banner tone="success">{t("kikakusho.recorded")}</Banner> : <Banner tone="warning">{t("kikakusho.notRecorded")}</Banner>;
 }
 
-function KikakushoResult({ view, showLangNote, t }: { view: KikakushoView; showLangNote: boolean; t: TFunction }) {
+function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view: KikakushoView; showLangNote: boolean; hideRecorded?: boolean; t: TFunction }) {
   const [notice, setNotice] = useState<Notice>(null);
   const plainText = view.plainText;
 
@@ -100,7 +105,7 @@ function KikakushoResult({ view, showLangNote, t }: { view: KikakushoView; showL
         </h2>
         <Tag tone="info">{t("kikakusho.badge")}</Tag>
       </div>
-      <RecordedNote recorded={view.recorded} t={t} />
+      {hideRecorded ? null : <RecordedNote recorded={view.recorded} t={t} />}
       <dl className="kv kv--stack kikakusho-fields">
         {KIKAKUSHO_FIELD_KEYS.map((key) => {
           const field = view.fields[key];
@@ -137,9 +142,44 @@ function KikakushoResult({ view, showLangNote, t }: { view: KikakushoView; showL
   );
 }
 
+/** 응모를 마친 화면: 「応募完了！」 창 → 「完了」(홈) → 응모한 기획서(복사) → 「書き直して、もう一度」 */
+function Submitted({ view, submittedAt, locale, onRetry, t }: { view: KikakushoView; submittedAt: string; locale: Locale; onRetry: () => void; t: TFunction }) {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  // 화면이 바뀌었으니 맨 위의 제목으로 (읽어 주는 도구도 따라가요)
+  useEffect(() => headingRef.current?.focus(), []);
+  return (
+    <>
+      <section className="rpg-window submitted" aria-labelledby="submitted-title" data-testid="kikakusho-submitted">
+        <Compass className="submitted__emblem" />
+        <h2 id="submitted-title" ref={headingRef} tabIndex={-1} className="submitted__title focus-target">
+          {t("kikakusho.submitted.title")}
+        </h2>
+        <p className="submitted__lead">{t("kikakusho.submitted.lead")}</p>
+        <p className="submitted__at">{t("kikakusho.submitted.at", { date: formatSubmittedAt(submittedAt, locale) })}</p>
+        <div className="submitted__next">
+          <p>{t("kikakusho.submitted.inbox")}</p>
+          <Link href={buildHref(ROUTES.messages)} className="rpg-window__choice">
+            {t("kikakusho.submitted.inboxLink")}
+          </Link>
+          <p>{t("event.result")}</p>
+        </div>
+        <p className="submitted__note">{t("kikakusho.submitted.deviceNote")}</p>
+      </section>
+      <ButtonLink href={buildHref(ROUTES.home)} block>
+        {t("kikakusho.submitted.done")}
+      </ButtonLink>
+      <KikakushoResult view={view} showLangNote={locale === "ko"} hideRecorded t={t} />
+      <Button variant="secondary" block onClick={onRetry}>
+        {t("kikakusho.retry")}
+      </Button>
+    </>
+  );
+}
+
 export function KikakushoScreen() {
   const { locale, t } = useSession();
   const reduced = useReducedMotion();
+  const { add: addNotice } = useQuestNotices();
   // 응모 기간이 지났으면 맨 위에 알려요 (만들기는 그대로 돼요)
   const [closed] = useState(() => eventPhase(Date.now()) === "closed");
   const [status, setStatus] = useState<KikakushoStatus | null>(null);
@@ -267,12 +307,19 @@ export function KikakushoScreen() {
     // 화면을 떠났으면 그리지 않아요
     if (requestRef.current !== controller) return;
     if (outcome.ok) {
+      const view = outcome.value;
+      // 응모를 마쳤으면(대상 · 기록됨 · 응모 기간 안) 이 기기의 「メッセージ」에 확인 메시지를 남겨요 — 화면을 바로 떠나도 남게 먼저
+      const now = Date.now();
+      const submittedAt = view.eligibility === "ok" && view.recorded && eventPhase(now) === "open" ? new Date(now).toISOString() : null;
+      if (submittedAt !== null) {
+        addNotice({ id: `quest-${now.toString(36)}`, questId: QUEST_EVENT.id, submittedAt, hitokoto: view.hitokoto || hitokoto.trim(), summary: view.fields.summary.text });
+      }
       // 로딩 화면에 「完了！」를 잠깐 보여 준 뒤 결과로 (움직임 줄이기면 바로)
       setPhase({ kind: "loading", finished: true });
       if (!reduced) await sleep(FINISH_MS);
       if (requestRef.current !== controller) return;
       requestRef.current = null;
-      setPhase({ kind: "done", view: outcome.value });
+      setPhase({ kind: "done", view, submittedAt });
       return;
     }
     requestRef.current = null;
@@ -281,9 +328,21 @@ export function KikakushoScreen() {
     setPhase({ kind: "error", text: t(message.key, message.params) });
   };
 
+  const head = <ScreenHead title={t("kikakusho.title")} back={buildHref(ROUTES.kikakusho)} backLabel={t("event.backToEvent")} side={<Tag tone="info">{t("kikakusho.badge")}</Tag>} />;
+
+  // 응모를 마쳤으면: 「応募完了！」 화면 (쓰는 칸 대신)
+  if (phase.kind === "done" && phase.submittedAt !== null) {
+    return (
+      <div className="screen">
+        {head}
+        <Submitted view={phase.view} submittedAt={phase.submittedAt} locale={locale} onRetry={() => setPhase({ kind: "idle" })} t={t} />
+      </div>
+    );
+  }
+
   return (
     <div className="screen">
-      <ScreenHead title={t("kikakusho.title")} back={buildHref(ROUTES.kikakusho)} backLabel={t("event.backToEvent")} side={<Tag tone="info">{t("kikakusho.badge")}</Tag>} />
+      {head}
       {closed ? <Banner tone="warning">{t("event.closedWriteNote")}</Banner> : null}
       <p className="muted">{t("kikakusho.lead")}</p>
 

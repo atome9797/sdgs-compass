@@ -51,6 +51,8 @@ export interface KikakushoView {
   readonly hasAdded: boolean;
   /** 퀘스트 응모로 남았는지 */
   readonly recorded: boolean;
+  /** 서버가 받은 한마디 (연락처 같은 부분을 가린 뒤). 없으면 빈 문자열 */
+  readonly hitokoto: string;
 }
 
 export interface KikakushoStatus {
@@ -161,6 +163,7 @@ export function parseKikakushoView(json: unknown): KikakushoView | null {
     needsCheck: all.some((value) => value.includes(NEEDS_CHECK_MARK)),
     hasAdded: KIKAKUSHO_FIELD_KEYS.some((key) => fields[key].added.length > 0),
     recorded: json.recorded === true,
+    hitokoto: str(json.hitokoto) ?? "",
   };
 }
 

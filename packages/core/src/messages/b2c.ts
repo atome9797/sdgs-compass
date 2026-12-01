@@ -309,4 +309,9 @@ export const b2c = {
   "inbox.accepted": { ja: "承諾しました", ko: "수락했어요" },
   "inbox.declined": { ja: "見送りました", ko: "보류했어요" },
   "inbox.phase2": { ja: "1:1チャット機能はPhase 2で提供予定です。", ko: "1:1 채팅 기능은 Phase 2에서 제공할 예정이에요." },
+  // 퀘스트 응모를 마치면 이 기기의 메시지함에 남는 확인 메시지 (web lib/questNotices.ts)
+  "inbox.notice.from": { ja: "SDGsコンパス運営", ko: "SDGs 컴파스 운영팀" },
+  "inbox.notice.kind": { ja: "応募の受付", ko: "응모 접수" },
+  "inbox.notice.title": { ja: "ひとことクエスト #01 の応募を受け付けました", ko: "한마디 퀘스트 #01 응모를 접수했어요" },
+  "inbox.notice.body": { ja: "{date}に、次のひとことで応募しました。", ko: "{date}에 아래 한마디로 응모했어요." },
 } as const satisfies Record<string, LocalizedText>;

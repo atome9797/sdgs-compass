@@ -15,7 +15,8 @@ const COMPASS_URI = pngDataUri(compassOnly(), 2);
 /** 막대 · 단계를 다시 그리는 간격 */
 const TICK_MS = 250;
 
-function Compass({ className }: { className: string }) {
+/** 픽셀 나침반 (바탕 없음) — 로딩 화면 · 로그인 자리 · 응모 완료 화면 */
+export function Compass({ className }: { className: string }) {
   return <span className={`brand-logo ${className}`} aria-hidden="true" style={{ backgroundImage: `url("${COMPASS_URI}")` }} />;
 }
 

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { selectInbox } from "@sdgs-compass/core/selectors";
 import { B2B_TABS, B2C_TABS, LAB_TABS } from "@/lib/nav";
 import { useSession } from "@/lib/session";
+import { useQuestNotices } from "@/lib/useQuestNotices";
 import { QuestClearHost } from "./battle/QuestClear";
 import { Brand, TopBar } from "./TopBar";
 import { SideNav, TabBar } from "./TabBar";
@@ -20,7 +21,9 @@ function SkipLink() {
 
 export function StudentShell({ children }: { children: ReactNode }) {
   const { demo, locale } = useSession();
-  const unread = selectInbox(demo, locale).unreadCount;
+  // 스카우트 + 퀘스트 응모의 확인 메시지(이 기기)
+  const { unread: noticeUnread } = useQuestNotices();
+  const unread = selectInbox(demo, locale).unreadCount + noticeUnread;
   return (
     <div className="phone">
       <SkipLink />

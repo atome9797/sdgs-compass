@@ -104,6 +104,8 @@ describe("parseKikakushoView", () => {
     expect(view!.masked).toBe(false);
     expect(view!.recorded).toBe(true);
     expect(view!.plainText).toContain("AIが整えた下書き");
+    expect(view!.hitokoto).toBe(HITOKOTO);
+    expect(parseKikakushoView({ ...okBody(), hitokoto: 3 })!.hitokoto).toBe("");
   });
 
   it("대상이 아니면 코멘트를 보여 주고 복사용 글은 없어요", () => {

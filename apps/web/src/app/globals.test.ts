@@ -133,6 +133,8 @@ describe("globals.css 와 theme.ts 의 토큰", () => {
     expect(css).toMatch(/\.writing__emblem\s*\{[^}]*image-rendering|\.brand-logo\s*\{[^}]*image-rendering:\s*pixelated/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.writing__emblem[^}]*animation:\s*none/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.login-loading__pill::after\s*\{\s*display:\s*none/);
+    // 응모 완료 화면의 「応募完了！」도 움직임 줄이기면 튀어나오지 않아요
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.submitted__title\s*\{\s*animation:\s*none/);
   });
 
   it("Tailwind 같은 외부 CSS 를 끌어오지 않아요", () => {

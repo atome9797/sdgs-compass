@@ -25,16 +25,22 @@ import type { TFunction } from "@sdgs-compass/core/messages";
 import { eventPhase } from "@sdgs-compass/core/questEvent";
 import { Banner, Button, Counter, Field, ScreenHead, Tag } from "@/components/ui";
 import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
+import { LoginLoading, WritingDialog } from "@/components/KikakushoLoading";
 import { browserClipboardEnv, copyText } from "@/lib/clipboard";
 import { browserSessionStorage, clearLogin, decodeIdToken, isFresh, loadGoogleIdentity, loadLogin, saveLogin, type GoogleLogin } from "@/lib/googleLogin";
 import { fetchWithSignal, webApiBaseUrl } from "@/lib/kikakushoApi";
+import { FINISH_MS } from "@/lib/kikakushoLoading";
 import { buildHref, ROUTES } from "@/lib/routes";
 import { useSession } from "@/lib/session";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 
-type Phase = { kind: "idle" } | { kind: "loading" } | { kind: "done"; view: KikakushoView } | { kind: "error"; text: string };
+/** loading 의 finished = 답이 와서 「完了！」를 잠깐 보여 주는 중 */
+type Phase = { kind: "idle" } | { kind: "loading"; finished: boolean } | { kind: "done"; view: KikakushoView } | { kind: "error"; text: string };
 type Notice = { tone: "success" | "danger"; text: string } | null;
 /** idle = 아직 준비 중 (스크립트를 불러오는 중) */
 type GisState = "idle" | "ready" | "failed";
+
+const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 /** Google 버튼의 폭 (GIS 는 200~400px) */
 function buttonWidth(element: HTMLElement): number {
@@ -133,6 +139,7 @@ function KikakushoResult({ view, showLangNote, t }: { view: KikakushoView; showL
 
 export function KikakushoScreen() {
   const { locale, t } = useSession();
+  const reduced = useReducedMotion();
   // 응모 기간이 지났으면 맨 위에 알려요 (만들기는 그대로 돼요)
   const [closed] = useState(() => eventPhase(Date.now()) === "closed");
   const [status, setStatus] = useState<KikakushoStatus | null>(null);
@@ -251,7 +258,7 @@ export function KikakushoScreen() {
       setPhase({ kind: "error", text: t("kikakusho.error.login") });
       return;
     }
-    setPhase({ kind: "loading" });
+    setPhase({ kind: "loading", finished: false });
     const controller = new AbortController();
     requestRef.current = controller;
     const timer = setTimeout(() => controller.abort(), KIKAKUSHO_TIMEOUT_MS);
@@ -259,11 +266,16 @@ export function KikakushoScreen() {
     clearTimeout(timer);
     // 화면을 떠났으면 그리지 않아요
     if (requestRef.current !== controller) return;
-    requestRef.current = null;
     if (outcome.ok) {
+      // 로딩 화면에 「完了！」를 잠깐 보여 준 뒤 결과로 (움직임 줄이기면 바로)
+      setPhase({ kind: "loading", finished: true });
+      if (!reduced) await sleep(FINISH_MS);
+      if (requestRef.current !== controller) return;
+      requestRef.current = null;
       setPhase({ kind: "done", view: outcome.value });
       return;
     }
+    requestRef.current = null;
     if (outcome.failure.kind === "login") logout();
     const message = failureMessage(outcome.failure);
     setPhase({ kind: "error", text: t(message.key, message.params) });
@@ -317,7 +329,8 @@ export function KikakushoScreen() {
           <div className="card card--pad stack stack--sm kikakusho-login">
             <p className="small strong">{t("kikakusho.loginLead")}</p>
             <div ref={googleButtonRef} className="kikakusho-google" />
-            {gis === "idle" ? <p className="small muted">{t("kikakusho.loginLoading")}</p> : null}
+            {/* 단추가 나오기 전: 서버에 묻는 중 → Google 의 스크립트를 불러오는 중 */}
+            {gis === "idle" ? <LoginLoading label={statusLoaded ? t("kikakusho.loginLoading") : t("kikakusho.connecting")} note={statusLoaded ? null : t("kikakusho.connectingNote")} /> : null}
             {gis === "failed" ? <Banner tone="warning">{t("kikakusho.loginUnavailable")}</Banner> : null}
             <p className="small muted">{t("kikakusho.loginPrivacy")}</p>
             <p className="small muted">{t("kikakusho.privacy")}</p>
@@ -329,6 +342,9 @@ export function KikakushoScreen() {
         {phase.kind === "error" ? <Banner tone="danger">{phase.text}</Banner> : null}
         {phase.kind === "done" ? <KikakushoResult view={phase.view} showLangNote={locale === "ko"} t={t} /> : null}
       </div>
+
+      {/* AI 가 쓰는 동안: 게임의 「Now Loading」 화면 (뒤의 화면은 누를 수 없어요) */}
+      {phase.kind === "loading" ? <WritingDialog finished={phase.finished} t={t} /> : null}
     </div>
   );
 }

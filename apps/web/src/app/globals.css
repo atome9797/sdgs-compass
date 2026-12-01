@@ -1117,6 +1117,54 @@ a.chip { text-decoration: none; }
 .kikakusho-account { padding: 4px 2px; }
 .kikakusho-account .link-more { background: none; border: 0; padding: 0; min-height: var(--tap); }
 
+/* ───────── 한마디 → 기획서를 기다리는 동안 (components/KikakushoLoading) ───────── */
+/* AI 가 쓰는 동안: 게임의 「Now Loading」 화면 — 의뢰 창(#37) 모양 · 칸칸이 차는 막대 · 하나씩 켜지는 단계 · TIPS. 답이 오면 「完了！」 */
+.writing { width: min(calc(100% - 24px), 400px); max-width: 100%; max-height: calc(100dvh - 24px); margin: auto; padding: 3px; overflow: visible; color: var(--game-frame); background: transparent; border: none; }
+.writing::backdrop { background: rgba(8, 14, 28, 0.82); }
+.writing__window { align-items: center; gap: 12px; max-height: calc(100dvh - 36px); padding: 20px 16px 16px; overflow-y: auto; text-align: center; }
+.writing__emblem { width: 72px; height: 72px; filter: drop-shadow(0 0 12px rgba(255, 215, 94, 0.55)); animation: writing-sway 1.6s steps(4) infinite alternate; }
+@keyframes writing-sway { from { transform: rotate(-14deg); } to { transform: rotate(14deg) translateY(-4px); } }
+.writing__kicker { font-size: var(--fs-xs); font-weight: 900; letter-spacing: 0.24em; color: var(--game-speaker); }
+.writing__dots::after { content: "..."; animation: rpg-blink 1s steps(1) infinite; }
+.writing__title { font-size: var(--fs-xl); font-weight: 900; line-height: 1.4; }
+.writing[data-finished] .writing__title { font-size: 30px; letter-spacing: 0.08em; color: var(--game-speaker); text-shadow: 0 2px 0 #8A5A00, 0 0 18px rgba(255, 215, 94, 0.55); animation: quest-clear-pop 0.6s steps(6) both; }
+.writing__bar { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 2px; width: 100%; padding: 3px; background: var(--game-hp-track); border: 2px solid var(--game-frame); border-radius: 6px; }
+.writing__cell { height: 14px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); }
+.writing__cell[data-on] { background: var(--game-speaker); box-shadow: 0 0 6px rgba(255, 215, 94, 0.6); }
+.writing__cell[data-head] { animation: rpg-blink 0.8s steps(1) infinite; }
+.writing[data-finished] .writing__cell { background: var(--game-hp); box-shadow: 0 0 6px rgba(63, 191, 111, 0.6); }
+.writing__steps { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; font-size: var(--fs-sm); font-weight: 800; line-height: 1.5; }
+.writing__steps li { display: flex; gap: 6px; align-items: baseline; }
+.writing__steps li[data-state="done"] { color: var(--game-reward); }
+.writing__steps li[data-state="next"] { color: #8C97B3; } /* 남색 바탕과 5:1 이상 */
+.writing__mark { flex: none; width: 1.2em; text-align: center; }
+.writing__steps li[data-state="done"] .writing__mark { color: var(--game-hp); }
+.writing__steps li[data-state="now"] .writing__mark { color: var(--game-speaker); animation: rpg-blink 1s steps(1) infinite; }
+.writing__tips { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(207, 227, 255, 0.35); border-radius: 8px; }
+.writing__tips-label { padding: 0 6px; font-size: var(--fs-xs); font-weight: 900; letter-spacing: 0.12em; color: var(--game-ink); background: var(--game-reward); border-radius: 4px; }
+.writing__tip { min-height: 4.8em; font-size: var(--fs-sm); line-height: 1.6; animation: writing-tip 0.4s ease-out both; }
+@keyframes writing-tip { from { opacity: 0; transform: translateY(4px); } }
+.writing__note { font-size: var(--fs-xs); font-weight: 700; color: var(--game-reward); }
+/* 키가 작은 휴대폰(SE 등)에서도 한 화면에 들어가게 */
+@media (max-height: 640px) {
+  .writing__window { gap: 8px; padding: 14px 12px 12px; }
+  .writing__emblem { width: 48px; height: 48px; }
+  .writing__tip { min-height: 3.2em; }
+  .writing[data-finished] .writing__title { font-size: 26px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing__emblem, .writing__dots::after, .writing__cell[data-head], .writing__steps li[data-state="now"] .writing__mark, .writing__tip, .writing[data-finished] .writing__title { animation: none; }
+}
+/* Google 로그인 단추가 나올 자리: 단추(높이 44px · 둥근 알약)와 같은 크기의 칸이 반짝이며, 나침반이 칸칸이 돌아요 */
+.login-loading { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.login-loading__pill { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; max-width: 400px; min-height: var(--tap); padding: 4px 18px; color: var(--primary-dark); background: var(--primary-soft); border: 2px dashed var(--primary); border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 800; line-height: 1.4; }
+.login-loading__pill::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, 0.75) 50%, transparent 75%); transform: translateX(-100%); animation: login-shimmer 1.6s ease-in-out infinite; }
+@keyframes login-shimmer { to { transform: translateX(100%); } }
+.login-loading__icon { width: 28px; height: 28px; animation: login-spin 1.2s steps(8) infinite; }
+@keyframes login-spin { to { transform: rotate(360deg); } }
+.login-loading__note { font-size: var(--fs-xs); color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) { .login-loading__pill::after { display: none; } .login-loading__icon { animation: none; } }
+
 /* 「ひとことクエスト」 이벤트: 홈의 배너 · 이벤트 소개 — 바탕은 바다 사진(public/event/beach.webp), 글자는 흰 유리판 위의 --ocean-ink 만 (core 의 OCEAN_COLORS) */
 .beach-photo { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; padding: 14px; border-radius: 20px; overflow: hidden; color: var(--ocean-ink); text-decoration: none; background-color: var(--ocean-sea); background-size: cover; background-position: 38% 60%; background-repeat: no-repeat; box-shadow: 0 10px 26px rgba(10, 110, 140, 0.22); }
 .beach-photo:hover { text-decoration: none; }

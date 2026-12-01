@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CHART_COLORS, COLORS, FONT_SIZE, GAME_COLORS, MAP_COLORS, MARK_COLORS, OCEAN_COLORS, PHONE_WIDTH, RADIUS, SCROLL_COLORS, SPACE } from "@sdgs-compass/core/theme";
 import { MAP_GRID } from "@sdgs-compass/core/adventureMap";
 import { SLIDE_MS } from "../lib/carousel";
+import { BAR_CELLS } from "../lib/kikakushoLoading";
 
 // globals.css 의 :root 값이 core 의 theme.ts(웹·모바일 공용 디자인 토큰)와 같은지 확인해요.
 function readCss(file = "globals.css"): string {
@@ -123,6 +124,15 @@ describe("globals.css 와 theme.ts 의 토큰", () => {
       const rule = new RegExp(`${selector.replace(".", "\\.")}\\s*\\{[^}]*min-height:\\s*(var\\(--tap\\)|[5-9]\\d+px)`).exec(css);
       expect(rule).not.toBeNull();
     }
+  });
+
+  it("한마디 → 기획서의 기다림(KikakushoLoading): 막대의 칸 수가 lib 와 같고, 로그인 자리는 단추 크기(44px), 움직임 줄이기면 흔들림 · 반짝임을 꺼요", () => {
+    const grid = /\.writing__bar\s*\{[^}]*grid-template-columns:\s*repeat\((\d+),/.exec(css);
+    expect(Number(grid?.[1])).toBe(BAR_CELLS);
+    expect(css).toMatch(/\.login-loading__pill\s*\{[^}]*min-height:\s*var\(--tap\)/);
+    expect(css).toMatch(/\.writing__emblem\s*\{[^}]*image-rendering|\.brand-logo\s*\{[^}]*image-rendering:\s*pixelated/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.writing__emblem[^}]*animation:\s*none/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.login-loading__pill::after\s*\{\s*display:\s*none/);
   });
 
   it("Tailwind 같은 외부 CSS 를 끌어오지 않아요", () => {

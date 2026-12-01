@@ -14,6 +14,21 @@ const UA = {
   safari: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
   chromeAndroid: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
   chromeDesktop: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+  // X(Twitter): 새 링크 보기(iOS, 2025-10~)는 이름표 없는 WKWebView, 안드로이드 · 예전 iOS 는 이름표가 붙어요
+  xIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+  xIosOld: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Twitter for iPhone/10.48",
+  xAndroid:
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36 TwitterAndroid",
+  // iPad 의 앱 안 브라우저는 Mac 모양으로 와요
+  ipadWebview: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  linkedinIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.31.1500",
+  // 보통 브라우저 (안내하지 않아요): iOS 의 Chrome · Firefox · Edge · Google 앱 · Mac 의 Safari · Firefox
+  chromeIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  firefoxIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15",
+  edgeIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.2903.68 Mobile/15E148 Safari/605.1.15",
+  googleAppIos: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/348.0.700712836 Mobile/15E148 Safari/604.1",
+  safariMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15",
+  firefoxMac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
 };
 
 const EVENT = "https://atome9797.github.io/sdgs-compass/kikakusho/";
@@ -26,6 +41,18 @@ describe("앱 안 브라우저 알아보기", () => {
     expect(detectInAppBrowser(UA.lineAndroid)).toBe("line");
     expect(detectInAppBrowser(UA.facebookIos)).toBe("facebook");
     expect(detectInAppBrowser(UA.otherWebview)).toBe("webview");
+  });
+
+  it("X(Twitter): 이름표가 있으면 x, 새 링크 보기(이름표 없는 iOS WKWebView)도 앱 안 브라우저로", () => {
+    expect(detectInAppBrowser(UA.xAndroid)).toBe("x");
+    expect(detectInAppBrowser(UA.xIosOld)).toBe("x");
+    expect(detectInAppBrowser(UA.xIos)).toBe("webview");
+    expect(detectInAppBrowser(UA.ipadWebview)).toBe("webview");
+    expect(detectInAppBrowser(UA.linkedinIos)).toBe("webview");
+  });
+
+  it("iOS 의 Chrome · Firefox · Edge · Google 앱, Mac 의 Safari · Firefox 는 그대로", () => {
+    for (const ua of [UA.chromeIos, UA.firefoxIos, UA.edgeIos, UA.googleAppIos, UA.safariMac, UA.firefoxMac]) expect(detectInAppBrowser(ua), ua).toBeNull();
   });
 
   it("Safari · Chrome 은 그대로 (안내하지 않아요)", () => {
@@ -56,5 +83,7 @@ describe("브라우저로 여는 주소", () => {
     expect(externalOpenHref("instagram", EVENT, UA.instagramAndroid)).toMatch(/^intent:\/\//);
     expect(externalOpenHref("instagram", EVENT, UA.instagramIos)).toBeNull();
     expect(externalOpenHref("facebook", EVENT, UA.facebookIos)).toBeNull();
+    expect(externalOpenHref("x", EVENT, UA.xAndroid)).toMatch(/^intent:\/\//);
+    expect(externalOpenHref("webview", EVENT, UA.xIos)).toBeNull();
   });
 });

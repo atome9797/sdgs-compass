@@ -30,8 +30,8 @@ export const kikakusho = {
   "kikakusho.loginUnavailable": { ja: "いまはGoogleでログインできません。少ししてから、もう一度開いてください。", ko: "지금은 Google 로 로그인할 수 없어요. 잠시 뒤에 다시 열어 주세요." },
   "kikakusho.inApp.title": { ja: "このままでは、Googleでログインできません", ko: "이대로는 Google 로 로그인할 수 없어요" },
   "kikakusho.inApp.body": {
-    ja: "Instagram・Facebookなどのアプリの中で開いたページでは、Googleの決まりでログインが止められます。SafariやChromeで開きなおすと参加できます。",
-    ko: "Instagram · Facebook 같은 앱 안에서 연 페이지에서는 Google 의 규칙 때문에 로그인이 막혀요. Safari 나 Chrome 으로 다시 열면 참여할 수 있어요.",
+    ja: "Instagram・X・Facebookなどのアプリの中で開いたページでは、Googleの決まりでログインが止められます。SafariやChromeで開きなおすと参加できます。",
+    ko: "Instagram · X · Facebook 같은 앱 안에서 연 페이지에서는 Google 의 규칙 때문에 로그인이 막혀요. Safari 나 Chrome 으로 다시 열면 참여할 수 있어요.",
   },
   "kikakusho.inApp.howto": { ja: "画面の「…」や「⋮」のメニューから「ブラウザで開く」を選んでください。", ko: "화면의 「…」 나 「⋮」 메뉴에서 「브라우저로 열기」를 골라 주세요." },
   "kikakusho.inApp.open": { ja: "ブラウザで開く", ko: "브라우저로 열기" },

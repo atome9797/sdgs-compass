@@ -197,11 +197,12 @@ WHERE entry_id = $1 AND status = 'running'`;
 // 여러 서버가 떠 있어도 한 번에 하나만 꺼내요 (하루 한도를 넘지 않게)
 const LOCK = `SELECT pg_advisory_xact_lock(hashtext('quest.research.claim'))`;
 
-const ENTRANT_LABEL = `upper(left(md5('quest:' || e.entrant_id::text), 6))`;
+/** 응모자 표시 (이름 · 메일 대신). 질의 안의 quest.entries 는 e 로 불러요. 운영팀의 응모 목록(adminEntries.ts)도 같은 표시를 써요 */
+export const ENTRANT_LABEL_SQL = `upper(left(md5('quest:' || e.entrant_id::text), 6))`;
 
 const LIST = `
 SELECT e.id, e.created_at, e.hitokoto, e.kikakusho -> 'fields' -> 'summary' ->> 'text' AS summary,
-       ${ENTRANT_LABEL} AS entrant, r.status, r.strength, r.finished_at
+       ${ENTRANT_LABEL_SQL} AS entrant, r.status, r.strength, r.finished_at
 FROM quest.entries e
 LEFT JOIN quest.research r ON r.entry_id = e.id
 WHERE e.eligibility = 'ok' AND r.status IS DISTINCT FROM 'hidden'
@@ -215,7 +216,7 @@ LEFT JOIN quest.research r ON r.entry_id = e.id
 WHERE e.eligibility = 'ok' AND r.status IS DISTINCT FROM 'hidden'`;
 
 const DETAIL = `
-SELECT e.id, e.created_at, e.theme, e.hitokoto, e.kikakusho, ${ENTRANT_LABEL} AS entrant,
+SELECT e.id, e.created_at, e.theme, e.hitokoto, e.kikakusho, ${ENTRANT_LABEL_SQL} AS entrant,
        r.status, r.strength, r.report, r.sources, r.searches, r.finished_at
 FROM quest.entries e
 LEFT JOIN quest.research r ON r.entry_id = e.id

@@ -37,6 +37,7 @@
 | `POST /v1/kikakusho` | (공개) 한마디 → 기획서 + 퀘스트 응모 기록. `Authorization: Bearer <Google ID 토큰>`, 본문 `{"hitokoto"}`, 테마는 서버가 정해요. 사람 · 한 시간 · 하루 횟수 한도 | `200` · `400` · `401` · `413` · `429` · `502` · `503`(꺼짐) |
 | `GET /v1/company/kikakusho?limit=20&offset=0` | (기업용) 대상 기획서 목록 + 근거 보고서의 상태 · 강도. `Authorization: Bearer <COMPANY_ACCESS_CODE>`. 이름 · 메일은 싣지 않아요 | `200` · `400` · `401` · `429` · `503`(코드 설정 없음) |
 | `GET /v1/company/kikakusho/:id` | (기업용) 기획서 6칸 + AI 의 근거 보고서 · 출처 | `200` · `400` · `401` · `404` · `429` · `503` |
+| `GET /v1/admin/quest/entries` | (관리자) 퀘스트 응모 목록 — 구글 스프레드시트에 붙이는 표(이름 · 메일 포함). `Authorization: Bearer <ADMIN_API_TOKEN>`. 브라우저(CORS)에는 열지 않아요 ([ai-kikakusho.md](ai-kikakusho.md#응모-목록을-구글-스프레드시트로-보기-2026-12-01-추가)) | `200` · `401` · `429` · `503`(토큰 설정 없음) |
 
 - `limit` 은 1~50, `offset` 은 0~10000 이에요. 벗어나면 `400` 이에요.
 - 오류는 `{"error":{"code":"…","message":"…"}}` 모양이에요. `code` 는 `invalid_request` · `not_found` · `unavailable` · `internal` 이고, 관리자 주소에는 `unauthorized` · `rate_limited` · `upstream_error` 가 더 있어요.
@@ -148,7 +149,7 @@ Render 의 무료 Postgres 는 만든 지 30일 뒤에 만료돼서 쓰지 않�
 | `CORS_ORIGINS` | `https://atome9797.github.io` | 웹 데모(GitHub Pages) |
 | `DATABASE_URL` | Neon 의 **직접 연결** 주소 | 비밀값. Render 대시보드에서만 넣어요. Neon 의 Connect 창에서 Connection pooling 을 끄면 나오는, 호스트 이름에 `-pooler` 가 없는 주소예요 |
 | `DB_AUTO_SETUP` | `1` | 처음 한 번 표를 만들어요. 이미 있으면 아무것도 하지 않아서 그대로 둬도 되고, 지워도 돼요 |
-| `ANTHROPIC_API_KEY` · `ADMIN_API_TOKEN` | (선택) | 관리자 주소 `POST /v1/admin/kikakusho` 를 켤 때만 ([ai-kikakusho.md](ai-kikakusho.md)) |
+| `ANTHROPIC_API_KEY` · `ADMIN_API_TOKEN` | (선택) | 관리자 주소 `POST /v1/admin/kikakusho` 를 켤 때만 ([ai-kikakusho.md](ai-kikakusho.md)). `ADMIN_API_TOKEN` 만 있어도 응모 목록 `GET /v1/admin/quest/entries`(구글 스프레드시트)를 켜요 |
 | `KIKAKUSHO_PUBLIC` · `GOOGLE_CLIENT_ID` (+ `KIKAKUSHO_PUBLIC_*`) | (선택) | `on` 이고 Google 클라이언트 ID 가 있으면 웹의 버튼이 부르는 공개 주소 `POST /v1/kikakusho` 를 켜요 (`ANTHROPIC_API_KEY` 도 필요). 응모는 `quest` 스키마(db/quest.sql)에 남아요 ([ai-kikakusho.md](ai-kikakusho.md)) |
 | `KIKAKUSHO_RESEARCH_*` | (선택) | 근거 보고서: `ANTHROPIC_API_KEY` 가 있으면 기본으로 켜져요(`KIKAKUSHO_RESEARCH=off` 로 꺼요). 대상 기획서마다 Opus 5.5 · effort max · 웹 검색, 하루 30건까지. 결과는 `quest.research` ([ai-kikakusho.md](ai-kikakusho.md#근거-보고서-기업용-2026-11-30-추가)) |
 | `COMPANY_ACCESS_CODE` | (선택) | 비밀값 (24자 이상, `openssl rand -hex 16`). 있으면 기업용 주소 `GET /v1/company/kikakusho` 를 켜요. 웹의 `/b2b/kikakusho/` 에서 이 코드로 봐요 |

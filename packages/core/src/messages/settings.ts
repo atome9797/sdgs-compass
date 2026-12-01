@@ -20,7 +20,11 @@ export const settings = {
   "settings.resetDone": { ja: "リセットしました", ko: "초기화했어요" },
   "settings.about": { ja: "このアプリについて", ko: "이 앱에 대해" },
   "settings.version": { ja: "バージョン", ko: "버전" },
-  "settings.demoNotice": { ja: "試作版です。サンプルデータで動作し、サーバー連携・決済・実際のOAuthログイン・ブロックチェーンは未実装です。", ko: "시제품입니다. 샘플 데이터로 동작하며 서버 연동·결제·실제 OAuth 로그인·블록체인은 아직 구현되지 않았어요." },
+  // 앱 대부분은 샘플 데이터(이 기기). 「ひとことクエスト」 응모(/kikakusho/write/)만 진짜 Google 로그인 + 운영 서버(2026-11-30~)
+  "settings.demoNotice": {
+    ja: "試作版です。ほとんどの画面はサンプルデータで動作し、決済・ブロックチェーンは未実装です。「ひとことクエスト」の応募だけは、Googleログインと運営のサーバーを使っています。",
+    ko: "시제품입니다. 대부분의 화면은 샘플 데이터로 동작하며, 결제·블록체인은 아직 구현되지 않았어요. 「한마디 퀘스트」 응모만은 Google 로그인과 운영 서버를 써요.",
+  },
   "settings.sampleData": { ja: "掲載している企業・人物・数値はすべてサンプルです。", ko: "표시되는 기업·인물·수치는 모두 샘플이에요." },
   "settings.disclaimerTitle": { ja: "ご注意", ko: "유의 사항" },
   "settings.repo": { ja: "ソースコード（GitHub）", ko: "소스 코드(GitHub)" },

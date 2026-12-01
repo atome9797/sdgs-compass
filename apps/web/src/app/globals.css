@@ -1155,6 +1155,17 @@ a.chip { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .writing__emblem, .writing__dots::after, .writing__cell[data-head], .writing__steps li[data-state="now"] .writing__mark, .writing__tip, .writing[data-finished] .writing__title { animation: none; }
 }
+/* 응모를 마친 화면: 「応募完了！」 창 (의뢰 창 모양) → 「完了」 단추로 홈 */
+.submitted { align-items: center; gap: 10px; padding: 20px 16px 16px; text-align: center; }
+.submitted__emblem { width: 64px; height: 64px; filter: drop-shadow(0 0 12px rgba(255, 215, 94, 0.55)); }
+.submitted__title { font-size: 30px; font-weight: 900; letter-spacing: 0.08em; line-height: 1.25; color: var(--game-speaker); text-shadow: 0 2px 0 #8A5A00, 0 0 18px rgba(255, 215, 94, 0.55); animation: quest-clear-pop 0.6s steps(6) both; }
+.submitted__title:focus { outline: none; }
+.submitted__title:focus-visible { outline: 3px solid var(--game-speaker); outline-offset: 4px; }
+.submitted__lead { font-size: var(--fs-md); font-weight: 800; line-height: 1.6; }
+.submitted__at { font-size: var(--fs-sm); font-weight: 700; color: var(--game-reward); }
+.submitted__next { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; text-align: left; font-size: var(--fs-sm); line-height: 1.6; background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(207, 227, 255, 0.35); border-radius: 8px; }
+.submitted__note { font-size: var(--fs-xs); color: var(--game-reward); }
+@media (prefers-reduced-motion: reduce) { .submitted__title { animation: none; } }
 /* Google 로그인 단추가 나올 자리: 단추(높이 44px · 둥근 알약)와 같은 크기의 칸이 반짝이며, 나침반이 칸칸이 돌아요 */
 .login-loading { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 .login-loading__pill { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; max-width: 400px; min-height: var(--tap); padding: 4px 18px; color: var(--primary-dark); background: var(--primary-soft); border: 2px dashed var(--primary); border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 800; line-height: 1.4; }

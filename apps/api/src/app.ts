@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { type AdminEntriesReader, MAX_EXPORT_ROWS, buildEntriesTable } from "./adminEntries";
 import type { PublicLimits } from "./kikakusho/config";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
@@ -51,6 +52,15 @@ export interface CompanyDeps {
   readonly now?: () => number;
 }
 
+/** 운영팀의 응모 목록 (구글 스프레드시트가 한 시간마다 읽어요). 이름 · 메일이 들어 있어요. 없으면 그 주소는 503 이에요 */
+export interface AdminEntriesDeps {
+  readonly reader: AdminEntriesReader;
+  /** 관리자 API 토큰 (ADMIN_API_TOKEN). 요청은 `Authorization: Bearer <토큰>` 으로 보내요 */
+  readonly adminToken: string;
+  /** 시험에서 시계를 바꿔 끼워요 */
+  readonly now?: () => number;
+}
+
 export interface AppDeps {
   readonly repo: ApiRepo;
   /** 브라우저에서 이 API 를 불러도 되는 주소(Origin). config.ts 의 corsOrigins */
@@ -60,6 +70,7 @@ export interface AppDeps {
   readonly kikakusho?: KikakushoDeps;
   readonly kikakushoPublic?: KikakushoPublicDeps;
   readonly company?: CompanyDeps;
+  readonly adminEntries?: AdminEntriesDeps;
 }
 
 export const MAX_PAGE_SIZE = 50;
@@ -78,6 +89,13 @@ export const COMPANY_KIKAKUSHO_PATH = "/v1/company/kikakusho";
 /** 접속 코드를 틀린 횟수가 15분에 이만큼이면, 그 15분이 끝날 때까지 모두 막아요 (코드를 맞혀 보는 것을 늦춰요) */
 export const COMPANY_MAX_FAILURES = 20;
 const COMPANY_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+/** 운영팀의 응모 목록 (구글 스프레드시트 → apps/api/sheets/quest-entries.gs) */
+export const ADMIN_ENTRIES_PATH = "/v1/admin/quest/entries";
+/** 관리자 토큰을 틀린 횟수가 15분에 이만큼이면, 그 15분이 끝날 때까지 응모 목록을 모두 막아요 */
+export const ADMIN_MAX_FAILURES = 20;
+const ADMIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+/** 관리자 주소는 브라우저(CORS)에 열지 않아요 — 명령줄 · 서버(Apps Script)에서만 불러요 */
+const ADMIN_PATH_PREFIX = "/v1/admin/";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
@@ -203,10 +221,10 @@ export function createApp(deps: AppDeps): Hono {
   // 허용한 주소의 브라우저만 읽을 수 있어요. 목록에 없으면 CORS 머리말을 붙이지 않아요(브라우저가 막아요).
   // 브라우저에는 읽기(GET)와, 웹의 「企画書にする」 버튼이 부르는 공개 주소의 POST 만 열어요.
   // 머리말은 Content-Type 과 Authorization(Google 로그인의 ID 토큰 · 기업용 화면의 접속 코드)만 받고, 쿠키는 받지 않아요.
-  // (관리자용 POST /v1/admin/kikakusho 는 브라우저가 아닌 곳 — 명령줄 · 서버 — 에서 부르는 주소라 POST 를 열지 않아요)
+  // 관리자 주소(/v1/admin/…: 기획서 AI · 응모 목록)는 브라우저가 아닌 곳 — 명령줄 · 서버 — 에서 부르는 주소라 CORS 머리말을 붙이지 않아요
   app.use(
     cors({
-      origin: (origin) => (corsOrigins.includes(origin) ? origin : null),
+      origin: (origin, c) => (!c.req.path.startsWith(ADMIN_PATH_PREFIX) && corsOrigins.includes(origin) ? origin : null),
       allowMethods: (_origin, c) => (c.req.path === PUBLIC_KIKAKUSHO_PATH ? ["GET", "POST", "OPTIONS"] : ["GET", "HEAD", "OPTIONS"]),
       allowHeaders: ["Content-Type", "Authorization"],
       // 횟수 한도(429)의 「다시 해도 되는 때」를 웹이 읽을 수 있게 (기본으로는 브라우저가 이 머리말을 가려요)
@@ -472,6 +490,31 @@ export function createApp(deps: AppDeps): Hono {
     const entry = await company.reader.get(id.toLowerCase());
     if (entry === null) return c.json(errorBody("not_found", "kikakusho not found"), 404);
     return c.json(entry);
+  });
+
+  // 운영팀의 응모 목록 (관리자 토큰 = Authorization: Bearer). 구글 스프레드시트(Apps Script)가 한 시간마다 읽어요
+  // - 이름 · 메일이 들어 있어요: 입상 연락 · 상품 안내에만 써요. 서버 기록에는 건수만 남기고, 토큰을 틀린 횟수가 많으면 잠시 모두 막아요
+  // - 시트에 그대로 붙이는 표(columns · rows)로 돌려줘요 (adminEntries.ts)
+  const adminEntries = deps.adminEntries;
+  const adminNow = adminEntries?.now ?? Date.now;
+  const adminFailures = createWindowLimiter(ADMIN_MAX_FAILURES, ADMIN_FAILURE_WINDOW_MS, adminNow);
+  app.get(ADMIN_ENTRIES_PATH, async (c) => {
+    if (!adminEntries) return c.json(errorBody("unavailable", "entry export is not configured"), 503);
+    const wait = adminFailures.wait();
+    if (wait > 0) {
+      c.header("Retry-After", String(wait));
+      return c.json({ error: { code: "rate_limited", message: "too many wrong admin tokens; try again later", retryAfter: wait } }, 429);
+    }
+    if (!bearerMatches(c.req.header("Authorization"), adminEntries.adminToken)) {
+      adminFailures.take();
+      log({ at: new Date().toISOString(), msg: "admin_auth_failed", path: ADMIN_ENTRIES_PATH });
+      c.header("WWW-Authenticate", 'Bearer realm="admin"');
+      return c.json(errorBody("unauthorized", "a valid admin token is required"), 401);
+    }
+    const page = await adminEntries.reader.list(MAX_EXPORT_ROWS);
+    const table = buildEntriesTable(page, { now: new Date(adminNow()) });
+    log({ at: new Date().toISOString(), msg: "admin_entries", rows: table.rows.length, total: table.total, inPeriod: table.inPeriod });
+    return c.json(table);
   });
 
   app.notFound((c) => c.json(errorBody("not_found", "no such route"), 404));

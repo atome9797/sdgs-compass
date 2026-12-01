@@ -148,6 +148,40 @@ SELECT e.created_at AT TIME ZONE 'Asia/Tokyo' AS jst, p.display_name, p.email, e
 
 지울 때: 한 사람은 `DELETE FROM quest.entrants WHERE email = '…';`(그 사람의 응모 · 근거 보고서도 함께 지워져요), 모두는 `DROP SCHEMA quest CASCADE;` (SQL Editor 는 읽기 전용 세션이 아니에요).
 
+#### 응모 목록을 구글 스프레드시트로 보기 (2026-12-01 추가)
+
+구글 스프레드시트가 **1시간마다** 서버에서 응모 목록을 가져와요. 휴대폰의 Google 스프레드시트 앱으로도 봐요. 엑셀 파일이 필요하면 스프레드시트의 **파일 → 다운로드 → Microsoft Excel(.xlsx)**.
+
+- 서버: `GET /v1/admin/quest/entries` (관리자 토큰 `Authorization: Bearer <ADMIN_API_TOKEN>`). 시트에 그대로 붙이는 표(`summary` · `columns` · `rows`, 모두 글자)를 돌려줘요 — `apps/api/src/adminEntries.ts`. 새것부터 2,000건까지
+- 시트: [`apps/api/sheets/quest-entries.gs`](../apps/api/sheets/quest-entries.gs) (Apps Script). 토큰은 코드에 적지 않고 **스크립트 속성**에 넣어요
+- 열: 応募日時（日本時間） · 受付期間(○ / 受付前 / 締切後) · 同じ人の最新(○ — 기간 안의 응모 중 그 사람의 가장 새것) · 名前 · メール · AIの判定（参考） · ひとこと · ①〜⑥(AI 가 보탠 문장에는 「（AIが足した案）」) · 判定の理由 · AIからの質問 · 確認が必要なこと · 根拠レポート · 根拠の強さ · 応募者コード(기업용 화면의 표시와 같아요) · ID
+- 맨 앞의 **運営メモ** 열은 운영팀이 쓰는 칸이에요. 갱신해도 응모 ID 마다 남아요(목록에서 사라진 응모의 메모도 맨 아래에 남겨요). 다른 열은 매번 덮어쓰니 메모는 이 열에만 쓰고, 열을 끼워 넣거나 머리글 이름을 바꾸지 않아요
+- 1행: 최종 갱신 · 기간 안의 응모 수(사람 수) · 전체 수 · 마감. 갱신에 실패하면 1행에만 이유가 나오고 표는 그대로예요. 실패가 이어지면 Apps Script 가 계정 메일로 알려요
+- 응모자가 쓴 글은 수식 · 날짜 · 숫자로 바뀌지 않게 글자 그대로 넣어요 (`=` 로 시작하는 한마디가 수식으로 돌지 않아요)
+- 운영팀이 뺀 응모(`hidden`)는 근거 보고서 열에 「除外（運営）」로 나오고, 건수 · 최신에서 빠져요
+- 이름 · 메일이 들어 있어요: **운영팀 밖으로는 공유하지 않아요.** 편집자는 Apps Script 의 스크립트 속성(토큰)도 볼 수 있으니, 운영팀과 나눌 때는 **뷰어**로 (메모를 쓸 사람만 편집자로). 입상 연락 · 상품 안내에만 쓰고, **2027-01-31 까지 시트도 지워요**(드라이브의 휴지통도 비워요). 선정이 끝나면 자동 갱신을 멈춰요
+
+설치 (PC 의 브라우저에서 한 번만, 5분쯤):
+
+1. Google 드라이브에서 새 스프레드시트를 만들어요 (예: 「ひとことクエスト#01 応募一覧」).
+2. **확장 프로그램(拡張機能) → Apps Script**. 처음 있는 `Code.gs`(`コード.gs`)의 내용을 모두 지우고, [`apps/api/sheets/quest-entries.gs`](../apps/api/sheets/quest-entries.gs) 를 통째로 붙여 넣고 저장해요 (GitHub 의 파일 화면 오른쪽 위 **Copy raw file** 버튼으로 복사).
+3. 왼쪽의 ⚙️ **프로젝트 설정(プロジェクトの設定) → 스크립트 속성 추가(スクリプト プロパティを追加)**: 속성 `ADMIN_API_TOKEN`, 값은 Render 의 `sdgs-compass-api` → **Environment** 에 있는 `ADMIN_API_TOKEN` 의 값을 복사해서 붙여 넣어요. 저장. (토큰은 채팅 · 문서 · 코드에 적지 않아요)
+4. 편집기로 돌아와 위쪽의 함수 목록에서 `setupHourlyTrigger` 를 고르고 **실행(実行)**. 권한 확인이 나오면 내 계정을 고르고, 「Google에서 확인하지 않은 앱(このアプリは Google で確認されていません)」 화면에서 **고급(詳細) → (프로젝트 이름)(으)로 이동** → **허용(許可)**. 내가 만든 스크립트라서 나오는 화면이에요. 스프레드시트는 이 파일만 다뤄요(`@OnlyCurrentDoc`).
+5. 스프레드시트로 돌아가면 「応募一覧」 시트에 목록이 나와요. 다시 열면 메뉴 **SDGsコンパス → いま更新する** 로 바로 갱신할 수 있어요.
+
+- 멈추기: 메뉴 **SDGsコンパス → 自動更新を止める** (또는 Apps Script 의 ⏰ 트리거에서 지워요)
+- 1행에 「トークンがちがいます」가 나오면 스크립트 속성의 값을 Render 의 값과 맞춰요. 15분에 20번 틀리면 그 15분 동안 막혀요(`429`)
+- 서버가 자고 있으면(무료 서버) 30초 기다렸다가 한 번 더 해요
+
+| 응답 | 언제 |
+| --- | --- |
+| `200` | 표 (`generatedAt` · `summary` · `total` · `inPeriod` · `entrants` · `truncated` · `columns` · `rows`) |
+| `401` | 토큰이 없거나 틀릴 때 |
+| `429` | 틀린 토큰이 많을 때. `Retry-After` |
+| `503` | `ADMIN_API_TOKEN` 이 없을 때 |
+
+이 주소는 브라우저(CORS)에 열지 않아요 — `/v1/admin/…` 은 명령줄 · 서버(Apps Script)에서만 불러요. 서버 기록에는 `msg: "admin_entries"` 줄에 건수만 남아요(이름 · 메일 · 한마디 · 토큰은 남기지 않아요).
+
 ### 근거 보고서 (기업용, 2026-11-30 추가)
 
 대상(ok)으로 남은 기획서마다, 서버가 뒤에서 **Claude Opus 5.5 (effort `max`) + 웹 검색**으로 근거 · 자료를 모아 일본어 보고서를 써요. 보고서는 **기업용 화면에서만** 보여요 — 응모자의 화면 · 응답에는 나오지 않아요.
@@ -212,7 +246,7 @@ curl -s -H "Authorization: Bearer $COMPANY_ACCESS_CODE" "https://sdgs-compass-ap
 | 이름 | 필요할 때 | 기본값 | 설명 |
 | --- | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | AI 를 쓸 때 | — | 비밀값. 저장소에 넣지 않아요 |
-| `ADMIN_API_TOKEN` | 관리자 주소를 켤 때 | — | 32자 이상의 무작위 문자열 (`openssl rand -hex 32`). 명령줄에는 필요 없어요 |
+| `ADMIN_API_TOKEN` | 관리자 주소를 켤 때 | — | 32자 이상의 무작위 문자열 (`openssl rand -hex 32`). 기획서 AI(`POST /v1/admin/kikakusho`, AI 키도 필요)와 응모 목록(`GET /v1/admin/quest/entries` → 구글 스프레드시트)을 열어요. 명령줄에는 필요 없어요 |
 | `KIKAKUSHO_MODEL` | | `claude-sonnet-5-5` | `claude-` 로 시작하는 모델 ID |
 | `KIKAKUSHO_EFFORT` | | `medium` | `low` · `medium` · `high` ([effort](https://platform.claude.com/docs/en/build-with-claude/effort)) |
 | `KIKAKUSHO_HOURLY_LIMIT` | | `60` | 관리자 주소가 한 시간에 AI 를 부르는 최대 횟수 (1~1000) |
@@ -248,6 +282,7 @@ curl -s -H "Authorization: Bearer $COMPANY_ACCESS_CODE" "https://sdgs-compass-ap
 - 로그인 전에 「ログインすると、Googleアカウントの名前とメールアドレスを、入賞のご連絡と賞品のご案内のためだけに使います。ボタンを押したひとことと企画書は、クエストの応募として記録します（受付期間内のものが対象。2027年1月末までに消します）。」와 「ボタンを押すと、入力した文がAI（米国Anthropic社のClaude）に送られます。名前・連絡先・学校名などは書かないでください。」를 보여 줘요.
 - 이름 · 메일 · 응모는 Neon(DB)에 남아요. 모집 요강 · 응모 규약에도 웹 응모 경로와 이 쓰임새를 적어요 (전문가 확인: 아래 「전문가에게 확인할 것」).
 - 명령줄 · 관리자 주소로 만든 결과는 저장하지 않아요(그 응모 기록은 지금처럼 운영팀의 시트). 웹의 버튼으로 만든 것만 `quest` 스키마에 응모로 남아요.
+- 운영팀의 응모 목록(`GET /v1/admin/quest/entries`)에는 이름 · 메일이 들어 있어서 관리자 토큰으로만 열고(틀린 횟수가 많으면 막아요), 브라우저(CORS)에는 열지 않아요. 서버 기록에는 건수만 남겨요. 그 목록을 받는 구글 스프레드시트는 운영팀 밖으로 공유하지 않고, 응모 기록과 함께 2027-01-31 까지 지워요.
 - 근거 보고서는 응모자에게 보여 주지 않고, 기업용 주소(접속 코드)로만 읽어요. 기업용 응답에는 이름 · 메일이 없어요. 보고서의 글은 화면이 HTML 로 넣지 않고 블록(제목 · 항목 · 문단 · 출처 번호)으로만 그려요. 출처 링크는 새 탭(`noopener noreferrer`)으로 열어요.
 
 ## 시험
@@ -264,12 +299,15 @@ npm test -w @sdgs-compass/api      # API 키 · 네트워크 없이 돌아요
 - `researchRunner.test.ts`: 일꾼의 차례 · 하루 한도 · 고쳐 쓴 옛 기획서 건너뛰기 · 실패와 다시 하기 · 4xx 에서 쉬기 · 멈추기 (가짜 시계)
 - `researchStore.int.test.ts`: 진짜 PostgreSQL 의 읽기 전용 세션에서 차례 · 하루 한도 · 기업용 질의(이름 · 메일 없음) — `API_TEST_DATABASE_URL` 이 있을 때만
 - `app.company.test.ts`: 기업용 주소의 접속 코드 · 틀린 횟수 막기 · CORS
+- `adminEntries.test.ts` · `app.adminEntries.test.ts`: 응모 목록의 표(일본 시간 · 응모 기간 · 같은 사람의 최신 · 일본어 판정 · 근거 보고서의 상태)와 주소(관리자 토큰 · 틀린 횟수 막기 · 기록에 개인 정보 없음 · CORS 없음)
+- `questEntriesSheet.test.ts`: 구글 스프레드시트의 Apps Script(`apps/api/sheets/quest-entries.gs`)를 가짜 시트 · 가짜 `UrlFetchApp` 으로 그대로 돌려요 — 운영 메모 남기기 · 수식이 되지 않게 글자로 넣기 · 실패하면 표 그대로 · 자고 있던 서버 다시 부르기 · 트리거
+- `adminEntries.int.test.ts`: 응모 목록 질의를 진짜 PostgreSQL 의 읽기 전용 세션에서 — `API_TEST_DATABASE_URL` 이 있을 때만
 
 ## 한계와 남은 일
 
 - 기획서 만들기는 운영 서버에서 확인했어요(11/30). **근거 보고서는 진짜 API 로 아직 돌려 보지 않았어요** — 요청의 모양은 SDK 와 가짜 SSE 로 확인했어요. 첫 보고서가 나오면 품질 · 비용(토큰 수)을 보고 규칙과 effort 를 다듬어요.
 - 대상 판정 · 근거의 강도는 참고값이에요. 정하는 건 운영팀 · 기업이에요.
-- 운영팀이 응모를 보는 관리자 화면은 아직 없어요 (SQL Editor 로 봐요).
+- 운영팀은 응모를 구글 스프레드시트(1시간마다)나 SQL Editor 로 봐요. Apps Script 는 가짜 시트로만 시험했어요 — 진짜 시트에서의 첫 실행은 운영팀이 확인해요.
 
 ## 전문가에게 확인할 것
 

@@ -1,7 +1,8 @@
 // 서버를 띄우는 곳. 환경 변수 → DB 연결 → 앱 → 포트 열기. 끝낼 때는 받은 요청을 마치고 DB 연결을 닫아요.
 import { serve } from "@hono/node-server";
 import pg from "pg";
-import { type KikakushoDeps, type KikakushoPublicDeps, createApp } from "./app";
+import { createPgAdminEntriesReader } from "./adminEntries";
+import { type AdminEntriesDeps, type KikakushoDeps, type KikakushoPublicDeps, createApp } from "./app";
 import { ConfigError, loadConfig } from "./config";
 import { applySessionSetup } from "./dbSession";
 import { type KikakushoConfig, loadKikakushoConfig } from "./kikakusho/config";
@@ -53,6 +54,7 @@ function main(): void {
   // - 공개 주소(웹의 버튼, Google 로그인): API 키 · GOOGLE_CLIENT_ID 가 있고 KIKAKUSHO_PUBLIC=on 일 때만
   // - 근거 보고서: API 키가 있고 KIKAKUSHO_RESEARCH 가 off 가 아닐 때. 대상 기획서마다 한 건씩, 하루 상한까지
   // - 기업용 화면(기획서 + 근거 보고서): COMPANY_ACCESS_CODE 가 있을 때만
+  // - 운영팀의 응모 목록(구글 스프레드시트): ADMIN_API_TOKEN 이 있을 때만 (AI 키는 쓰지 않아요)
   const model = ai.apiKey !== null ? createClaudeModel({ apiKey: ai.apiKey, model: ai.model, effort: ai.effort }) : null;
   const researchStore = createPgResearchStore(pool);
   const research = ai.research;
@@ -81,6 +83,7 @@ function main(): void {
         }
       : undefined;
   const company = ai.companyAccessCode !== null ? { reader: researchStore, accessCode: ai.companyAccessCode } : undefined;
+  const adminEntries: AdminEntriesDeps | undefined = ai.adminToken !== null ? { reader: createPgAdminEntriesReader(pool), adminToken: ai.adminToken } : undefined;
   log({
     at: new Date().toISOString(),
     msg: "kikakusho",
@@ -102,9 +105,10 @@ function main(): void {
       ? { model: research.model, effort: research.effort, dailyLimit: research.dailyLimit, maxSearches: research.maxSearches, settleMinutes: research.settleMinutes }
       : {}),
     company: company !== undefined,
+    adminEntries: adminEntries !== undefined,
   });
 
-  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho, kikakushoPublic, company });
+  const app = createApp({ repo: createPgRepo(pool), corsOrigins: config.corsOrigins, log, kikakusho, kikakushoPublic, company, adminEntries });
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
     log({ at: new Date().toISOString(), msg: "listening", host: info.address, port: info.port, env: config.env });
     // 밀린 근거 보고서가 있으면 이어서 해요

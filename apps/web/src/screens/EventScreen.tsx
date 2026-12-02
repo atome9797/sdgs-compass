@@ -117,8 +117,9 @@ export function EventScreen() {
       </Section>
 
       <Section title={`🎓 ${t("event.whoTitle")}`}>
-        <div className="card card--pad">
+        <div className="card card--pad stack stack--sm">
           <p className="event-text">{t("event.who")}</p>
+          <p className="small muted">{t("event.whoNote")}</p>
         </div>
       </Section>
 

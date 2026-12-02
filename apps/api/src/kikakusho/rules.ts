@@ -9,7 +9,8 @@
 //
 // 규칙을 바꾸면 RULES_VERSION 을 올리고 docs/ai-kikakusho.md 도 함께 고쳐요.
 
-export const RULES_VERSION = "2026-11-30";
+// 2026-12-02: 응모할 수 있는 사람에 고등학생을 더했어요 (규칙의 첫 줄)
+export const RULES_VERSION = "2026-12-02";
 
 /** 6칸의 JSON 키. 순서가 곧 기획서의 순서예요 */
 export const FIELD_KEYS = ["who", "problem", "summary", "action", "firstStep", "metric"] as const;
@@ -75,7 +76,7 @@ export const EXAMPLE_NO_METHOD = {
 } as const;
 
 /** AI 에게 주는 규칙 (system). 응모자의 글은 여기에 넣지 않고, 사용자 메시지로 따로 보내요 */
-export const KIKAKUSHO_SYSTEM_PROMPT = `あなたは、大学生・大学院生のアイデアを1枚の企画書に整える編集者です。SDGsコンパスの運営チームを手伝っています。
+export const KIKAKUSHO_SYSTEM_PROMPT = `あなたは、高校生・大学生・大学院生のアイデアを1枚の企画書に整える編集者です。SDGsコンパスの運営チームを手伝っています。
 運営チームから【テーマ】と【ひとこと】（応募者が書いた1〜2文のアイデア）が届きます。ひとことをもとに、6つの欄の企画書を日本語で書いてください。
 
 ## いちばん大事なこと

@@ -1,9 +1,10 @@
-// 구글 스프레드시트의 Apps Script (apps/api/sheets/quest-entries.gs)를 가짜 시트 · 가짜 UrlFetchApp 으로 그대로 돌려 봐요.
+// 구글 스프레드시트의 Apps Script (apps/api/sheets/quest-entries.gs)를 가짜 시트 · 가짜 UrlFetchApp · 가짜 MailApp 으로 그대로 돌려 봐요.
 // 토큰 · 사람은 모두 가짜 값이에요.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { type AdminEntryRow, ENTRY_COLUMNS, type EntriesTable, buildEntriesTable } from "./adminEntries";
+import { applyEdits } from "./kikakusho/edits";
 import { normalizeKikakusho } from "./kikakusho/normalize";
 import { EXAMPLE_OK } from "./kikakusho/rules";
 
@@ -144,12 +145,24 @@ type Reply = { code: number; body?: unknown } | "network-error";
 
 interface Trigger {
   getHandlerFunction(): string;
-  readonly hours: number;
+  readonly minutes: number;
+}
+
+interface Mail {
+  to: string;
+  subject: string;
+  body: string;
+  name: string;
 }
 
 /** 스크립트 하나를 새 전역(context)에 올려요. replies 는 UrlFetchApp.fetch 가 차례로 돌려줘요 */
-function load(options: { token?: string | null; book?: FakeBook; lock?: boolean } = {}) {
+function load(options: { token?: string | null; book?: FakeBook; lock?: boolean; confirm?: boolean } = {}) {
   const book = options.book ?? new FakeBook();
+  const properties = new Map<string, string>();
+  if (options.token !== null) properties.set("ADMIN_API_TOKEN", options.token ?? TOKEN);
+  const mails: Mail[] = [];
+  const alerts: string[] = [];
+  const mail = { quota: 100, failWith: null as string | null };
   const replies: Reply[] = [];
   const calls: { url: string; request: { method: string; headers: Record<string, string>; muteHttpExceptions: boolean } }[] = [];
   const sleeps: number[] = [];
@@ -167,11 +180,28 @@ function load(options: { token?: string | null; book?: FakeBook; lock?: boolean 
               menu.items.push([label, fn]);
               return builder;
             },
+            addSeparator() {
+              return builder;
+            },
             addToUi() {},
           };
           return builder;
         },
+        alert(message: string) {
+          alerts.push(message);
+          return options.confirm === false ? "CANCEL" : "OK";
+        },
+        ButtonSet: { OK_CANCEL: "OK_CANCEL" },
+        Button: { OK: "OK", CANCEL: "CANCEL" },
       }),
+    },
+    MailApp: {
+      getRemainingDailyQuota: () => mail.quota,
+      sendEmail(message: Mail) {
+        if (mail.failWith) throw new Error(mail.failWith);
+        mails.push(message);
+        mail.quota -= 1;
+      },
     },
     UrlFetchApp: {
       fetch(url: string, request: (typeof calls)[number]["request"]) {
@@ -182,7 +212,13 @@ function load(options: { token?: string | null; book?: FakeBook; lock?: boolean 
         return { getResponseCode: () => reply.code, getContentText: (charset: string) => (charset === "UTF-8" ? JSON.stringify(reply.body ?? {}) : "") };
       },
     },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (key: string) => (key === "ADMIN_API_TOKEN" ? (options.token === undefined ? TOKEN : options.token) : null) }) },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (key: string) => properties.get(key) ?? null,
+        setProperty: (key: string, value: string) => properties.set(key, value),
+        deleteProperty: (key: string) => properties.delete(key),
+      }),
+    },
     LockService: { getScriptLock: () => ({ tryLock: () => options.lock !== false, releaseLock: () => (released += 1) }) },
     Utilities: {
       sleep: (ms: number) => sleeps.push(ms),
@@ -194,9 +230,16 @@ function load(options: { token?: string | null; book?: FakeBook; lock?: boolean 
     ScriptApp: {
       newTrigger: (handler: string) => ({
         timeBased: () => ({
+          everyMinutes: (minutes: number) => ({
+            create: () => {
+              const trigger: Trigger = { getHandlerFunction: () => handler, minutes };
+              triggers.push(trigger);
+              return trigger;
+            },
+          }),
           everyHours: (hours: number) => ({
             create: () => {
-              const trigger: Trigger = { getHandlerFunction: () => handler, hours };
+              const trigger: Trigger = { getHandlerFunction: () => handler, minutes: hours * 60 };
               triggers.push(trigger);
               return trigger;
             },
@@ -210,7 +253,7 @@ function load(options: { token?: string | null; book?: FakeBook; lock?: boolean 
   vm.createContext(context);
   vm.runInContext(SCRIPT, context, { filename: "quest-entries.gs" });
   const call = (name: string) => (context[name] as () => void)();
-  return { book, replies, calls, sleeps, triggers, menu, call, context, released: () => released };
+  return { book, replies, calls, sleeps, triggers, menu, call, context, released: () => released, mails, alerts, mail, properties };
 }
 
 let n = 0;
@@ -237,7 +280,8 @@ function tableOf(rows: AdminEntryRow[]): EntriesTable {
   return JSON.parse(JSON.stringify(buildEntriesTable({ rows, total: rows.length }, { now: new Date("2026-12-01T01:00:00Z") }))) as EntriesTable;
 }
 
-const HEADER = ["運営メモ", ...ENTRY_COLUMNS];
+const HEADER = ["運営メモ", ...ENTRY_COLUMNS, "受付メール"];
+const RECEIPT = HEADER.indexOf("受付メール");
 const ID = HEADER.indexOf("ID");
 
 describe("quest-entries.gs (Apps Script)", () => {
@@ -256,7 +300,7 @@ describe("quest-entries.gs (Apps Script)", () => {
     const shown = sheet.shown();
     expect(shown[0][0]).toBe(table.summary);
     expect(shown[1]).toEqual(HEADER);
-    expect(shown.slice(2)).toEqual(table.rows.map((row) => ["", ...row]));
+    expect(shown.slice(2)).toEqual(table.rows.map((row) => ["", ...row, ""]));
     // 응모자의 글 · 서버의 값은 모두 ' 로 시작해요 → 수식 · 날짜 · 숫자로 바뀌지 않아요
     for (const line of sheet.raw().slice(2)) for (const cell of line) if (cell !== "") expect(String(cell).startsWith("'")).toBe(true);
     expect(sheet.frozenRows).toBe(2);
@@ -377,20 +421,176 @@ describe("quest-entries.gs (Apps Script)", () => {
     expect(book.sheets[1].shown()).toEqual([["選考メモ"]]);
   });
 
-  it("자동 갱신: 옛 트리거를 지우고 1시간마다 하나 + 바로 갱신 · 멈추기. 메뉴의 함수는 모두 있어요", () => {
+  it("자동 갱신: 옛 트리거(1시간마다)를 지우고 10분마다 하나 + 바로 갱신 · 멈추기. 예전 이름도 돼요. 메뉴의 함수는 모두 있어요", () => {
     const script = load();
-    (script.context.ScriptApp as { newTrigger: (h: string) => { timeBased: () => { everyHours: (n: number) => { create: () => unknown } } } }).newTrigger("refreshEntries").timeBased().everyHours(6).create();
+    (script.context.ScriptApp as { newTrigger: (h: string) => { timeBased: () => { everyHours: (n: number) => { create: () => unknown } } } }).newTrigger("refreshEntries").timeBased().everyHours(1).create();
     script.replies.push({ code: 200, body: tableOf([entry("自動")]) });
-    script.call("setupHourlyTrigger");
-    expect(script.triggers.map((trigger) => [trigger.getHandlerFunction(), trigger.hours])).toEqual([["refreshEntries", 1]]);
+    script.call("setupAutoRefresh");
+    expect(script.triggers.map((trigger) => [trigger.getHandlerFunction(), trigger.minutes])).toEqual([["refreshEntries", 10]]);
     expect(script.calls).toHaveLength(1);
 
+    script.call("stopAutoRefresh");
+    expect(script.triggers).toEqual([]);
+    script.replies.push({ code: 200, body: tableOf([entry("自動")]) });
+    script.call("setupHourlyTrigger");
+    expect(script.triggers.map((trigger) => trigger.minutes)).toEqual([10]);
     script.call("stopHourlyTrigger");
     expect(script.triggers).toEqual([]);
 
     script.call("onOpen");
     expect(script.menu.title).toBe("SDGsコンパス");
-    expect(script.menu.items.map(([, fn]) => fn)).toEqual(["refreshEntries", "setupHourlyTrigger", "stopHourlyTrigger"]);
+    expect(script.menu.items.map(([, fn]) => fn)).toEqual(["refreshEntries", "setupAutoRefresh", "stopAutoRefresh", "startReceipts", "sendReceiptsToEarlier", "stopReceipts"]);
     for (const [, fn] of script.menu.items) expect(typeof script.context[fn]).toBe("function");
+  });
+});
+
+describe("quest-entries.gs 受付メール", () => {
+  const receiptOf = (script: ReturnType<typeof load>, id: string) => {
+    const line = script.book.sheets[0].shown().find((row) => row[ID] === id);
+    return line ? line[RECEIPT] : undefined;
+  };
+
+  it("켜지 않으면 보내지 않아요 (열은 비어 있어요)", () => {
+    const script = load();
+    const a = entry("ひとことA");
+    script.replies.push({ code: 200, body: tableOf([a]) });
+    script.call("refreshEntries");
+    expect(script.mails).toEqual([]);
+    expect(receiptOf(script, a.id)).toBe("");
+  });
+
+  it("켜면 지금 있는 응모는 「開始前」, 그 뒤의 새 응모에만 한 번 보내요", () => {
+    const script = load();
+    const old = entry("前からある応募");
+    script.replies.push({ code: 200, body: tableOf([old]) }, { code: 200, body: tableOf([old]) });
+    script.call("startReceipts");
+    expect(script.mails).toEqual([]);
+    expect(receiptOf(script, old.id)).toBe("開始前のため送っていません");
+
+    const fresh = entry("新しい応募");
+    script.replies.push({ code: 200, body: tableOf([fresh, old]) });
+    script.call("refreshEntries");
+    expect(script.mails).toHaveLength(1);
+    expect(script.mails[0]).toMatchObject({ to: fresh.email, subject: "【SDGsコンパス】ひとことクエスト #01 のご応募を受け付けました", name: "SDGsコンパス" });
+    expect(receiptOf(script, fresh.id)).toBe(`送信済み ${NOW_JST}`);
+
+    // 다시 갱신해도 두 번 보내지 않아요
+    script.replies.push({ code: 200, body: tableOf([fresh, old]) });
+    script.call("refreshEntries");
+    expect(script.mails).toHaveLength(1);
+    expect(receiptOf(script, fresh.id)).toBe(`送信済み ${NOW_JST}`);
+  });
+
+  it("본문: 이름 · 일시 · 한마디 · 6칸 · 본인이 고친 칸 · 마감 · 결과 · 메일 주소를 쓰는 곳. 다른 응모자의 것은 없어요", () => {
+    const script = load();
+    script.properties.set("RECEIPT_ENABLED", "yes");
+    const other = entry("ほかの人のひとこと");
+    const mine = entry("わたしのひとこと", { kikakusho: applyEdits(OK, { action: "量を選べるようにする。" }).kikakusho });
+    script.replies.push({ code: 200, body: tableOf([mine, other]) });
+    script.call("refreshEntries");
+    const body = script.mails.find((m) => m.to === mine.email)!.body;
+    expect(body.startsWith(`${mine.name} さん`)).toBe(true);
+    expect(body).toContain("■ あなたのひとこと\nわたしのひとこと");
+    expect(body).toContain("① だれが困っている？");
+    expect(body).toContain("④ どうする？\n量を選べるようにする。");
+    expect(body).toContain("④ は、あなたが直した文です");
+    expect(body).toContain("2026年12月3日（木）23:59");
+    expect(body).toContain("12月4日（金）以降、入賞した方にこのメールアドレスでご連絡します。");
+    expect(body).toContain("応募の受付のお知らせ・入賞のご連絡・賞品のご案内のためだけに使います");
+    expect(body).not.toContain(other.email);
+    expect(body).not.toContain("ほかの人のひとこと");
+  });
+
+  it("대상이 아닌 응모는 기획서 대신 다시 응모할 수 있다는 안내", () => {
+    const script = load();
+    script.properties.set("RECEIPT_ENABLED", "yes");
+    const empty = { who: "", problem: "", summary: "", action: "", firstStep: "", metric: "" };
+    const fields = Object.fromEntries(Object.keys(empty).map((key) => [key, { text: "", added: "" }]));
+    const noMethod = entry("がまんする", { eligibility: "no_method", kikakusho: { ...OK, eligibility: "no_method", fields: fields as typeof OK.fields } });
+    script.replies.push({ code: 200, body: tableOf([noMethod]) });
+    script.call("refreshEntries");
+    const body = script.mails[0].body;
+    expect(body).not.toContain("■ 企画書");
+    expect(body).toContain("「どうやって減らすか」が見つかりませんでした");
+  });
+
+  it("運営メモ에 「テスト」 · 「送らない」 · 受付期間 밖은 보내지 않아요", () => {
+    const script = load();
+    const test = entry("運営のテスト");
+    const outside = entry("早すぎ", { createdAt: new Date("2026-11-27T00:00:00Z") });
+    script.replies.push({ code: 200, body: tableOf([test, outside]) });
+    script.call("refreshEntries");
+    // 운영팀이 메모를 써 두고 켜요
+    const sheet = script.book.sheets[0];
+    const row = sheet.shown().findIndex((line) => line[ID] === test.id);
+    sheet.set(row + 1, 1, "テスト応募");
+    script.properties.set("RECEIPT_ENABLED", "yes");
+    script.replies.push({ code: 200, body: tableOf([test, outside]) });
+    script.call("refreshEntries");
+    expect(script.mails).toEqual([]);
+    expect(receiptOf(script, test.id)).toBe("送らない（運営メモ）");
+    expect(receiptOf(script, outside.id)).toBe("");
+  });
+
+  it("「開始前の応募者にも送る」: 몇 건인지 묻고, OK 면 보내요. 취소면 아무것도", () => {
+    const cancel = load({ confirm: false });
+    const a = entry("前からA");
+    cancel.replies.push({ code: 200, body: tableOf([a]) }, { code: 200, body: tableOf([a]) });
+    cancel.call("startReceipts");
+    cancel.replies.push({ code: 200, body: tableOf([a]) });
+    cancel.call("sendReceiptsToEarlier");
+    expect(cancel.alerts).toEqual(["開始前の応募 1件に、受付メールを送りますか？（送り元：このスクリプトを動かしているGoogleアカウント）"]);
+    expect(cancel.mails).toEqual([]);
+
+    const ok = load();
+    const b = entry("前からB");
+    ok.replies.push({ code: 200, body: tableOf([b]) }, { code: 200, body: tableOf([b]) });
+    ok.call("startReceipts");
+    ok.replies.push({ code: 200, body: tableOf([b]) }, { code: 200, body: tableOf([b]) });
+    ok.call("sendReceiptsToEarlier");
+    expect(ok.mails.map((m) => m.to)).toEqual([b.email]);
+    expect(receiptOf(ok, b.id)).toBe(`送信済み ${NOW_JST}`);
+    // 다시 눌러도 보낼 것이 없어요
+    ok.replies.push({ code: 200, body: tableOf([b]) });
+    ok.call("sendReceiptsToEarlier");
+    expect(ok.alerts.at(-1)).toBe("送る応募はありません。");
+    expect(ok.mails).toHaveLength(1);
+  });
+
+  it("오늘의 한도를 다 썼거나 보내다 실패하면 남기지 않고 다음 갱신에 다시", () => {
+    const script = load();
+    script.properties.set("RECEIPT_ENABLED", "yes");
+    const a = entry("あとで");
+    script.mail.quota = 0;
+    script.replies.push({ code: 200, body: tableOf([a]) });
+    script.call("refreshEntries");
+    expect(script.mails).toEqual([]);
+    expect(receiptOf(script, a.id)).toBe("送れませんでした（今日の上限）。あとで送ります");
+
+    script.mail.quota = 100;
+    script.mail.failWith = "Service invoked too many times";
+    script.replies.push({ code: 200, body: tableOf([a]) });
+    script.call("refreshEntries");
+    expect(receiptOf(script, a.id)).toBe("送れませんでした：Service invoked too many times");
+
+    script.mail.failWith = null;
+    script.replies.push({ code: 200, body: tableOf([a]) });
+    script.call("refreshEntries");
+    expect(script.mails).toHaveLength(1);
+    expect(receiptOf(script, a.id)).toBe(`送信済み ${NOW_JST}`);
+  });
+
+  it("멈추면 새 응모에도 보내지 않아요 (보낸 기록은 그대로)", () => {
+    const script = load();
+    script.properties.set("RECEIPT_ENABLED", "yes");
+    const a = entry("止める前");
+    script.replies.push({ code: 200, body: tableOf([a]) });
+    script.call("refreshEntries");
+    const b = entry("止めた後");
+    script.replies.push({ code: 200, body: tableOf([b, a]) });
+    script.call("stopReceipts");
+    expect(script.mails.map((m) => m.to)).toEqual([a.email]);
+    expect(receiptOf(script, a.id)).toBe(`送信済み ${NOW_JST}`);
+    expect(receiptOf(script, b.id)).toBe("");
   });
 });

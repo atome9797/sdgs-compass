@@ -432,6 +432,64 @@ describe("확인 화면: preview → POST /v1/kikakusho/confirm (「この内容
   });
 });
 
+describe("초안을 맡기는 곳 (운영 서버는 DB — 서버가 잠들어도 남게)", () => {
+  it("서버가 다시 켜져도(새 app) 같은 곳에 맡긴 초안으로 응모할 수 있어요", async () => {
+    const drafts = createDraftStore(Date.now);
+    const before = setup({ drafts });
+    const id = ((await (await post(before.app, { hitokoto: HITOKOTO, preview: true })).json()) as PreviewBody).draft?.id;
+    // 잠들었다 깨어난 서버: app · 메모리는 새것, 초안을 맡기는 곳(DB)은 같은 것
+    const after = setup({ drafts });
+    const res = await confirm(after.app, { draftId: id });
+    expect(res.status).toBe(200);
+    expect(after.store.entries).toHaveLength(1);
+  });
+
+  it("초안을 맡기지 못하면(DB 가 잠깐 안 됨) 예전처럼 바로 응모로 남겨요", async () => {
+    const broken: DraftStore = {
+      put: async () => {
+        throw new Error("db down");
+      },
+      find: async () => ({ kind: "missing" }),
+      remove: async () => {},
+    };
+    const { app, store, logs } = setup({ drafts: broken });
+    const res = await post(app, { hitokoto: HITOKOTO, preview: true });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as PreviewBody & { recorded: boolean };
+    expect(body.recorded).toBe(true);
+    expect(body.draft).toBeUndefined();
+    expect(store.entries).toHaveLength(1);
+    expect(logs.find((log) => log.msg === "kikakusho_draft_failed")).toMatchObject({ level: "error", error: "Error" });
+  });
+
+  it("초안을 읽지 못하면 503 이라 다시 누를 수 있어요. 지우지 못해도 응모는 그대로", async () => {
+    const memory = createDraftStore(Date.now);
+    let failFind = true;
+    const flaky: DraftStore = {
+      put: (sub, content) => memory.put(sub, content),
+      find: async (id, sub) => {
+        if (failFind) throw new Error("db down");
+        return memory.find(id, sub);
+      },
+      remove: async () => {
+        throw new Error("db down");
+      },
+    };
+    const { app, store, logs } = setup({ drafts: flaky });
+    const id = ((await (await post(app, { hitokoto: HITOKOTO, preview: true })).json()) as PreviewBody).draft?.id;
+    const first = await confirm(app, { draftId: id });
+    expect(first.status).toBe(503);
+    expect((await errorOf(first)).code).toBe("unavailable");
+    expect(store.entries).toHaveLength(0);
+
+    failFind = false;
+    const second = await confirm(app, { draftId: id });
+    expect(second.status).toBe(200);
+    expect(store.entries).toHaveLength(1);
+    expect(logs.find((log) => log.msg === "kikakusho_draft_remove_failed")).toMatchObject({ level: "error" });
+  });
+});
+
 describe("확인 화면에서 고친 칸 (confirm 의 fields)", () => {
   type ConfirmBody = {
     recorded: boolean;

@@ -40,6 +40,23 @@ CREATE TABLE IF NOT EXISTS quest.entries (
 
 CREATE INDEX IF NOT EXISTS entries_entrant_created_idx ON quest.entries (entrant_id, created_at DESC);
 
+-- 응모 전에 확인하는 기획서(초안) — 웹의 확인 화면 (2026-12-02 추가)
+-- 무료 서버는 15분 동안 요청이 없으면 잠들고, 메모리에 둔 초안은 그때 사라졌어요. 그래서 DB 에 둬요.
+-- - 60분 동안만 쓰고, 응모하면 지워요. 지난 초안은 다음에 맡기거나 지울 때 치워요 (apps/api/src/kikakusho/drafts.ts)
+-- - 이름 · 메일은 두지 않아요 (확정할 때 로그인에서 다시 받아요). Google 의 sub 와 기획서(한마디 · 6칸)만
+CREATE TABLE IF NOT EXISTS quest.drafts (
+  -- 128비트 난수 (base64url)
+  id          text PRIMARY KEY CHECK (id ~ '^[A-Za-z0-9_-]{16,64}$'),
+  -- 맡긴 사람 (Google 의 sub). 같은 사람이어야 응모할 수 있어요
+  owner_sub   text NOT NULL CHECK (char_length(owner_sub) BETWEEN 1 AND 255),
+  -- 테마 · 한마디 · 기획서 · 복사용 글 · 규칙 버전 (서버의 DraftContent 모양 그대로)
+  content     jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS drafts_owner_idx ON quest.drafts (owner_sub);
+CREATE INDEX IF NOT EXISTS drafts_expires_idx ON quest.drafts (expires_at);
+
 -- 한마디의 글자 수 (2026-12-02): 300자 → 3000자. 위의 CREATE TABLE 은 이미 있는 표를 바꾸지 않아서, 조건을 바꿔 달아요.
 -- 이름은 PostgreSQL 이 붙인 그대로(entries_hitokoto_check). 이미 3000 이면 아무것도 하지 않아요 (배포할 때마다 올려도 같은 결과)
 DO $$

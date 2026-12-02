@@ -3,17 +3,25 @@ import {
   DEFAULT_API_BASE_URL,
   type FetchLike,
   HITOKOTO_MAX,
+  KIKAKUSHO_ADDED_MARK,
+  KIKAKUSHO_EDIT_MAX,
   KIKAKUSHO_FALLBACK_THEME,
   KIKAKUSHO_FIELD_KEYS,
   KIKAKUSHO_FIELD_LABEL_KEYS,
   KIKAKUSHO_RESULT_KEYS,
   apiBaseUrl,
+  checkEdit,
   checkHitokoto,
+  collectEdits,
   failureMessage,
+  fieldEditText,
+  isEditChanged,
+  reviewMarks,
   fetchKikakushoStatus,
   hitokotoLength,
   KIKAKUSHO_CONFIRM_PATH,
   confirmKikakusho,
+  type KikakushoView,
   parseKikakushoView,
   requestKikakusho,
   splitSentences,
@@ -86,6 +94,8 @@ describe("한마디 확인", () => {
     expect(checkHitokoto("   \n ")).toBe("empty");
     expect(checkHitokoto("あ".repeat(HITOKOTO_MAX))).toBeNull();
     expect(checkHitokoto("あ".repeat(HITOKOTO_MAX + 1))).toBe("too_long");
+    // 2026-12-02: 3000자까지
+    expect(HITOKOTO_MAX).toBe(3000);
   });
 
   it("문장으로 나눠요", () => {
@@ -107,6 +117,7 @@ describe("parseKikakushoView", () => {
     expect(view!.recorded).toBe(true);
     expect(view!.plainText).toContain("AIが整えた下書き");
     expect(view!.hitokoto).toBe(HITOKOTO);
+    expect(view!.edited).toEqual([]);
     expect(parseKikakushoView({ ...okBody(), hitokoto: 3 })!.hitokoto).toBe("");
   });
 
@@ -196,19 +207,47 @@ describe("requestKikakusho", () => {
 
 describe("confirmKikakusho (「この内容で応募する」)", () => {
   const DRAFT = "AbCdEfGhIjKlMnOpQrStUv";
+  const review = (): KikakushoView => parseKikakushoView(okBody({ recorded: false, draft: { id: DRAFT } }))!;
 
-  it("초안 번호만 JSON 으로, 로그인 토큰은 Authorization 으로 보내고, recorded: true 면 ok", async () => {
+  it("초안 번호만 JSON 으로, 로그인 토큰은 Authorization 으로 보내고, recorded: true 면 응모된 기획서 (옛 서버: 확인한 그대로)", async () => {
     const { fetchImpl, calls } = fakeFetch(200, { recorded: true });
-    expect(await confirmKikakusho(`${BASE}/`, DRAFT, TOKEN, fetchImpl)).toEqual({ ok: true });
+    const view = review();
+    const outcome = await confirmKikakusho(`${BASE}/`, view, TOKEN, fetchImpl);
+    expect(outcome).toEqual({ ok: true, value: { ...view, recorded: true, draftId: null } });
     expect(calls[0].url).toBe(`${BASE}${KIKAKUSHO_CONFIRM_PATH}`);
     expect(calls[0].init?.method).toBe("POST");
     expect(calls[0].init?.headers).toEqual({ "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` });
     expect(JSON.parse(calls[0].init?.body ?? "")).toEqual({ draftId: DRAFT });
   });
 
-  it("상태 번호마다 실패의 종류 (410 = 다시 만들기, 503 = 다시 누르기)", async () => {
+  it("고친 칸은 fields 로 보내고, 서버가 돌려준 칸 · 복사용 글 · 고친 칸으로 바꿔요", async () => {
+    const view = review();
+    const fields = { ...okBody().kikakusho.fields, action: { text: "レジでことわった人に、スタンプを2つ押す。", added: "" } };
+    const { fetchImpl, calls } = fakeFetch(200, {
+      recorded: true,
+      edited: ["action", "nope"],
+      kikakusho: { eligibility: "ok", fields, warnings: [] },
+      plainText: "【ひとこと】…\n\nこの企画書は、ひとことをもとにAIが整えた下書きを、本人が直したものです。",
+    });
+    const outcome = await confirmKikakusho(BASE, view, TOKEN, fetchImpl, { action: "レジでことわった人に、スタンプを2つ押す。" });
+    expect(JSON.parse(calls[0].init?.body ?? "")).toEqual({ draftId: DRAFT, fields: { action: "レジでことわった人に、スタンプを2つ押す。" } });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.value.edited).toEqual(["action"]);
+    expect(outcome.value.fields.action).toEqual({ text: "レジでことわった人に、スタンプを2つ押す。", added: [] });
+    expect(outcome.value.plainText).toContain("本人が直したもの");
+    // 〔要確認〕 · AI 가 보탠 문장이 남아 있는지는 받은 칸으로 다시 봐요
+    expect(outcome.value.needsCheck).toBe(false);
+    expect(outcome.value.hasAdded).toBe(true);
+    expect(outcome.value).toMatchObject({ recorded: true, draftId: null, questions: view.questions, hitokoto: view.hitokoto });
+  });
+
+  it("상태 번호마다 실패의 종류 (410 = 다시 만들기, 400 invalid_edit = 고쳐서 다시, 503 = 다시 누르기)", async () => {
     const cases: [number, unknown, string][] = [
       [410, { error: { code: "draft_expired" } }, "expired"],
+      [400, { error: { code: "invalid_edit" } }, "edit"],
+      [400, { error: { code: "invalid_request" } }, "expired"],
+      [400, new Error("not json"), "expired"],
       [400, {}, "expired"],
       [413, {}, "expired"],
       [404, {}, "expired"],
@@ -219,27 +258,59 @@ describe("confirmKikakusho (「この内容で応募する」)", () => {
       [200, new Error("not json"), "network"],
     ];
     for (const [status, body, kind] of cases) {
-      expect(await confirmKikakusho(BASE, DRAFT, TOKEN, fakeFetch(status, body).fetchImpl)).toEqual({ ok: false, failure: { kind } });
+      expect(await confirmKikakusho(BASE, review(), TOKEN, fakeFetch(status, body).fetchImpl)).toEqual({ ok: false, failure: { kind } });
     }
     const { fetchImpl, calls } = fakeFetch(200, { recorded: true });
-    expect(await confirmKikakusho(BASE, DRAFT, " ", fetchImpl)).toEqual({ ok: false, failure: { kind: "login" } });
+    expect(await confirmKikakusho(BASE, review(), " ", fetchImpl)).toEqual({ ok: false, failure: { kind: "login" } });
+    // 초안 번호가 없는 기획서(이미 남았음)는 보내지 않아요
+    expect(await confirmKikakusho(BASE, parseKikakushoView(okBody())!, TOKEN, fetchImpl)).toEqual({ ok: false, failure: { kind: "expired" } });
     expect(calls).toHaveLength(0);
     const throwing: FetchLike = async () => {
       throw new TypeError("Network request failed");
     };
-    expect(await confirmKikakusho(BASE, DRAFT, TOKEN, throwing)).toEqual({ ok: false, failure: { kind: "network" } });
+    expect(await confirmKikakusho(BASE, review(), TOKEN, throwing)).toEqual({ ok: false, failure: { kind: "network" } });
+  });
+});
+
+describe("확인 화면에서 칸 고치기", () => {
+  it("「直す」의 처음 글은 서버의 복사용 글과 같은 모양: 끝에 「。」, AI 가 보탠 문장마다 표시", () => {
+    const view = parseKikakushoView(okBody())!;
+    expect(fieldEditText(view.fields.action)).toBe(`レジでことわった人にスタンプを1つ押す。10個で小さな特典${KIKAKUSHO_ADDED_MARK}。たとえば〔要確認〕${KIKAKUSHO_ADDED_MARK}。`);
+    expect(fieldEditText(view.fields.summary)).toBe("ことわった人にスタンプ。");
+    expect(fieldEditText({ text: "そうする", added: ["本当？"] })).toBe(`そうする。本当${KIKAKUSHO_ADDED_MARK}？`);
+    expect(fieldEditText({ text: "", added: [] })).toBe("");
+  });
+
+  it("비었거나 너무 길면 보내지 않아요 (세는 방법은 한마디와 같아요)", () => {
+    expect(checkEdit(" \n ")).toBe("empty");
+    expect(checkEdit("あ".repeat(KIKAKUSHO_EDIT_MAX))).toBeNull();
+    expect(checkEdit("あ".repeat(KIKAKUSHO_EDIT_MAX + 1))).toBe("too_long");
+    expect(checkEdit("あいう", 2)).toBe("too_long");
+  });
+
+  it("보낼 칸: 연 칸 중 AI 의 글과 달라진 것만, 줄바꿈 · 빈칸을 접어서", () => {
+    const view = parseKikakushoView(okBody())!;
+    const edits = collectEdits(view, {
+      // 연 채로 그대로 둔 칸 (빈칸만 다름) → 보내지 않아요
+      action: `  ${fieldEditText(view.fields.action)}\n`,
+      who: "コンビニで\nよく買い物をする\n\n高校生と大学生。",
+    });
+    expect(edits).toEqual({ who: "コンビニで よく買い物をする 高校生と大学生。" });
+    expect(collectEdits(view, {})).toEqual({});
   });
 });
 
 describe("fetchKikakushoStatus", () => {
   it("켜져 있는지 · 테마 · 글자 수 · Google 클라이언트 ID. 닿지 않으면 null", async () => {
-    const on = fakeFetch(200, { enabled: true, theme: "テーマA", maxLength: 300, login: "google", googleClientId: CLIENT_ID });
-    expect(await fetchKikakushoStatus(BASE, on.fetchImpl)).toEqual({ enabled: true, theme: "テーマA", maxLength: 300, googleClientId: CLIENT_ID });
+    const on = fakeFetch(200, { enabled: true, theme: "テーマA", maxLength: 3000, editMaxLength: 3000, login: "google", googleClientId: CLIENT_ID });
+    expect(await fetchKikakushoStatus(BASE, on.fetchImpl)).toEqual({ enabled: true, theme: "テーマA", maxLength: 3000, editMaxLength: 3000, googleClientId: CLIENT_ID });
     expect(on.calls[0].url).toBe(`${BASE}/v1/kikakusho`);
     expect(await fetchKikakushoStatus(BASE, fakeFetch(200, { enabled: false, theme: null, maxLength: 300, googleClientId: null }).fetchImpl)).toEqual({
       enabled: false,
       theme: KIKAKUSHO_FALLBACK_THEME,
       maxLength: 300,
+      // 칸을 고칠 수 없는 (옛) 서버
+      editMaxLength: null,
       googleClientId: null,
     });
     // 클라이언트 ID 의 모양이 아니면 쓰지 않아요
@@ -260,7 +331,30 @@ describe("문구", () => {
 
   it("쓰는 문구 키가 모두 사전에 있어요", () => {
     for (const key of [...Object.values(KIKAKUSHO_FIELD_LABEL_KEYS), ...Object.values(KIKAKUSHO_RESULT_KEYS)]) expect(MESSAGES).toHaveProperty(key);
-    for (const kind of ["invalid", "login", "off", "ai", "network", "expired", "save"] as const) expect(MESSAGES).toHaveProperty(failureMessage({ kind }).key);
-    for (const key of ["title", "lead", "confirm", "confirming", "rewrite", "note"]) expect(MESSAGES).toHaveProperty(`kikakusho.review.${key}`);
+    for (const kind of ["invalid", "login", "off", "ai", "network", "expired", "save", "edit"] as const) expect(MESSAGES).toHaveProperty(failureMessage({ kind }).key);
+    for (const key of ["title", "lead", "leadEdit", "confirm", "confirming", "rewrite", "note", "edit", "editAria", "revert", "revertAria", "changed", "editHint", "editEmpty", "editTooLong"]) {
+      expect(MESSAGES).toHaveProperty(`kikakusho.review.${key}`);
+    }
+    expect(MESSAGES).toHaveProperty("kikakusho.edited");
+    expect(failureMessage({ kind: "edit" })).toEqual({ key: "kikakusho.error.edit", params: { max: KIKAKUSHO_EDIT_MAX } });
+  });
+});
+
+describe("reviewMarks · isEditChanged (확인 화면에서 지금 보이는 글)", () => {
+  it("연 칸은 고치는 글로, 닫힌 칸은 AI 의 글로 〔要確認〕 · AI 표시를 봐요", () => {
+    const view = parseKikakushoView(okBody())!;
+    expect(reviewMarks(view, {})).toEqual({ needsCheck: true, hasAdded: true });
+    // ④ 의 〔要確認〕 · 보탠 문장을 고쳐서 지웠지만, ⑤ ⑥ 에는 아직 보탠 문장이 있어요
+    expect(reviewMarks(view, { action: "スタンプを1つ押す。" })).toEqual({ needsCheck: false, hasAdded: true });
+    const closed = reviewMarks(view, { action: "スタンプを1つ押す。", firstStep: "1週間、数える。", metric: `数${KIKAKUSHO_ADDED_MARK}。` });
+    expect(closed).toEqual({ needsCheck: false, hasAdded: true });
+    expect(reviewMarks(view, { action: "押す。", firstStep: "数える。", metric: "人数。" })).toEqual({ needsCheck: false, hasAdded: false });
+  });
+
+  it("줄바꿈 · 빈칸만 다르면 고치지 않은 것", () => {
+    const view = parseKikakushoView(okBody())!;
+    expect(isEditChanged(view.fields.summary, undefined)).toBe(false);
+    expect(isEditChanged(view.fields.summary, " ことわった人に\nスタンプ。")).toBe(true);
+    expect(isEditChanged(view.fields.summary, " ことわった人にスタンプ。 ")).toBe(false);
   });
 });

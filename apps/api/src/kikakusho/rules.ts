@@ -39,12 +39,14 @@ export const AI_NOTE = "この企画書は、応募者のひとことをもと�
 export const AI_ADDED_NOTE = "※「（AIが足した案）」が付いた文は、AIが足した案です。ちがうと思ったら、自由に直してください。";
 /** 앱 · 웹의 버튼으로 본인이 만든 기획서의 마지막 한 줄 (운영팀이 만든 것과 구별해요) */
 export const SELF_AI_NOTE = "この企画書は、ひとことをもとにAIが整えた下書きです。";
+/** 확인 화면에서 본인이 칸을 고쳐서 응모한 기획서의 마지막 한 줄 */
+export const SELF_EDITED_NOTE = "この企画書は、ひとことをもとにAIが整えた下書きを、本人が直したものです。";
 
 /** 퀘스트 #01 의 테마. 공개 주소는 이 테마만 써요 (KIKAKUSHO_PUBLIC_THEME 로 바꿀 수 있어요) */
 export const DEFAULT_THEME = "身のまわりのプラスチックごみを、1つ減らすアイデア";
 
-/** 한마디는 1~2문장이에요. 너무 긴 글은 받지 않아요 */
-export const MAX_HITOKOTO_LENGTH = 300;
+/** 한마디는 1~2문장이 많지만, 길게 써도 돼요 (2026-12-02 에 300자 → 3000자). 그보다 긴 글은 받지 않아요 */
+export const MAX_HITOKOTO_LENGTH = 3000;
 export const MAX_THEME_LENGTH = 100;
 
 const EMPTY = { text: "", added: "" } as const;

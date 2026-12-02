@@ -6,10 +6,11 @@ import { cors } from "hono/cors";
 import { type AdminEntriesReader, MAX_EXPORT_ROWS, buildEntriesTable } from "./adminEntries";
 import type { PublicLimits } from "./kikakusho/config";
 import { DRAFT_ID_PATTERN, type DraftStore, createDraftStore } from "./kikakusho/drafts";
+import { KikakushoEditError, MAX_EDIT_LENGTH, applyEdits, parseEdits } from "./kikakusho/edits";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
 import { renderPlainText } from "./kikakusho/render";
-import { type Eligibility, MAX_HITOKOTO_LENGTH, SELF_AI_NOTE } from "./kikakusho/rules";
+import { type Eligibility, MAX_HITOKOTO_LENGTH, SELF_AI_NOTE, SELF_EDITED_NOTE } from "./kikakusho/rules";
 import type { EntryStore } from "./questEntries";
 import type { ApiRepo } from "./repo";
 import type { CompanyReader } from "./researchStore";
@@ -81,16 +82,16 @@ export const DEFAULT_PAGE_SIZE = 20;
 /** 너무 깊은 쪽수는 받지 않아요 (DB 를 오래 붙잡는 요청을 막아요) */
 export const MAX_OFFSET = 10_000;
 
-/** 한마디 요청의 본문은 작아요 (한마디 300자 + 테마 100자) */
-export const MAX_KIKAKUSHO_BODY_BYTES = 8 * 1024;
-/** 공개 주소는 한마디(300자)만 받아요 */
-export const MAX_PUBLIC_KIKAKUSHO_BODY_BYTES = 4 * 1024;
+/** 한마디 요청의 본문 (한마디 3000자 + 테마 100자. 일본어는 한 글자에 3바이트 — 접기 전의 줄바꿈 · 빈칸까지 넉넉히) */
+export const MAX_KIKAKUSHO_BODY_BYTES = 32 * 1024;
+/** 공개 주소는 한마디(3000자)만 받아요 */
+export const MAX_PUBLIC_KIKAKUSHO_BODY_BYTES = 32 * 1024;
 /** 앱 · 웹의 버튼이 부르는 공개 주소 */
 export const PUBLIC_KIKAKUSHO_PATH = "/v1/kikakusho";
 /** 확인한 기획서(초안)를 응모로 남기는 주소 (웹의 「この内容で応募する」) */
 export const PUBLIC_KIKAKUSHO_CONFIRM_PATH = "/v1/kikakusho/confirm";
-/** 확정 요청의 본문은 초안 번호뿐이에요 */
-export const MAX_CONFIRM_BODY_BYTES = 1024;
+/** 확정 요청의 본문: 초안 번호 + 본인이 고친 칸(6칸 × 3000자까지) */
+export const MAX_CONFIRM_BODY_BYTES = 64 * 1024;
 /** 기업용 화면이 부르는 주소 (목록 · /:id 상세) */
 export const COMPANY_KIKAKUSHO_PATH = "/v1/company/kikakusho";
 /** 접속 코드를 틀린 횟수가 15분에 이만큼이면, 그 15분이 끝날 때까지 모두 막아요 (코드를 맞혀 보는 것을 늦춰요) */
@@ -108,7 +109,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-type ErrorCode = "invalid_request" | "not_found" | "unavailable" | "internal" | "unauthorized" | "login_required" | "rate_limited" | "upstream_error" | "draft_expired";
+type ErrorCode =
+  | "invalid_request"
+  | "not_found"
+  | "unavailable"
+  | "internal"
+  | "unauthorized"
+  | "login_required"
+  | "rate_limited"
+  | "upstream_error"
+  | "draft_expired"
+  | "invalid_edit";
 
 /** 공개 주소에서 어느 한도에 걸렸는지 (웹이 알맞은 안내를 골라요) */
 export type LimitScope = "user" | "hourly" | "daily";
@@ -332,7 +343,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // 한마디 → 기획서 (공개: 웹의 「企画書にする」 버튼). Google 로그인한 사람이면 누구나 부르니까
   // - Google 의 ID 토큰(Authorization: Bearer)을 확인하고, 이름(프로필 이름 그대로) · 메일만 써요. 그 밖의 것은 받지 않아요
-  // - 테마는 서버가 정하고 한마디(300자)만 받아요 → AI 에 가는 글은 「테마 + 한마디」뿐
+  // - 테마는 서버가 정하고 한마디(3000자까지)만 받아요 → AI 에 가는 글은 「테마 + 한마디」뿐
   // - 답은 Structured Outputs 의 6칸 모양으로만 와요 (normalize 가 칸 길이를 자르고, 대상이 아니면 칸을 비워요)
   // - 같은 사람 · 한 시간 · 하루 횟수를 세서, 하루 비용의 상한을 지켜요
   // - 만든 기획서는 퀘스트 응모로 남겨요 (db/quest.sql). 서버 기록에는 한마디 · 결과 · 이름 · 메일을 남기지 않아요
@@ -350,8 +361,16 @@ export function createApp(deps: AppDeps): Hono {
     : null;
 
   // 지금 버튼을 쓸 수 있는지 · 테마 · Google 로그인 버튼에 쓸 클라이언트 ID (AI 를 부르지 않아요)
+  // editMaxLength: 확인 화면에서 칸을 고칠 수 있는 서버라는 표시 (한 칸의 글자 수). 웹은 이게 있을 때만 「直す」를 보여요
   app.get(PUBLIC_KIKAKUSHO_PATH, (c) =>
-    c.json({ enabled: open !== undefined, theme: open?.theme ?? null, maxLength: MAX_HITOKOTO_LENGTH, login: "google", googleClientId: open?.googleClientId ?? null }),
+    c.json({
+      enabled: open !== undefined,
+      theme: open?.theme ?? null,
+      maxLength: MAX_HITOKOTO_LENGTH,
+      editMaxLength: MAX_EDIT_LENGTH,
+      login: "google",
+      googleClientId: open?.googleClientId ?? null,
+    }),
   );
 
   app.post(
@@ -458,8 +477,9 @@ export function createApp(deps: AppDeps): Hono {
     },
   );
 
-  // 「この内容で応募する」: 확인한 초안을 그대로 응모로 남겨요 (AI 를 다시 부르지 않아요)
+  // 「この内容で応募する」: 확인한 초안을 응모로 남겨요 (AI 를 다시 부르지 않아요)
   // - 같은 Google 계정만 쓸 수 있어요. 없거나 · 지났거나 · 다른 사람의 번호면 모두 410 draft_expired (웹이 다시 만들도록 안내)
+  // - fields(본인이 고친 칸, 한 칸 3000자까지)가 있으면 그 칸을 바꿔서 남겨요 (kikakusho/edits.ts). 틀리면 400 invalid_edit
   // - 남기지 못하면 초안은 그대로 두고 503 → 웹에서 다시 누를 수 있어요. 남긴 뒤에는 초안을 지워요 (두 번 남지 않아요)
   app.post(
     PUBLIC_KIKAKUSHO_CONFIRM_PATH,
@@ -480,6 +500,13 @@ export function createApp(deps: AppDeps): Hono {
       if (body instanceof Response) return body;
       const id = body.draftId;
       if (typeof id !== "string" || !DRAFT_ID_PATTERN.test(id)) return c.json(errorBody("invalid_request", "draftId is required"), 400);
+      let edits;
+      try {
+        edits = parseEdits(body.fields);
+      } catch (error) {
+        if (error instanceof KikakushoEditError) return c.json(errorBody("invalid_edit", error.message), 400);
+        throw error;
+      }
 
       const found = drafts.find(id, user.sub);
       if (found.kind !== "ok") {
@@ -487,11 +514,26 @@ export function createApp(deps: AppDeps): Hono {
         return c.json(errorBody("draft_expired", "this kikakusho is no longer kept; make it again"), 410);
       }
 
-      const recorded = await saveEntry({ entrant: user, ...found.draft.content });
-      log({ at: new Date().toISOString(), msg: "kikakusho_confirm", result: recorded ? "recorded" : "save_failed", eligibility: found.draft.content.kikakusho.eligibility });
+      // 고친 칸이 있으면 그 칸을 바꾸고, 복사용 글도 다시 만들어요 (마지막 한 줄은 「本人が直したもの」)
+      const draft = found.draft.content;
+      const applied = applyEdits(draft.kikakusho, edits);
+      const content =
+        applied.edited.length === 0
+          ? draft
+          : { ...draft, kikakusho: applied.kikakusho, plainText: renderPlainText(draft.hitokoto, applied.kikakusho, SELF_EDITED_NOTE) };
+
+      const recorded = await saveEntry({ entrant: user, ...content });
+      // 기록에는 고친 칸의 수만 (글은 남기지 않아요)
+      log({ at: new Date().toISOString(), msg: "kikakusho_confirm", result: recorded ? "recorded" : "save_failed", eligibility: content.kikakusho.eligibility, edited: applied.edited.length });
       if (!recorded) return c.json(errorBody("unavailable", "the entry could not be recorded; try again"), 503);
       drafts.remove(id);
-      return c.json({ recorded: true });
+      // 응모된 기획서 (고친 칸 · 다시 본 경고 · 복사용 글). 웹은 이것으로 「応募完了」 화면을 그려요
+      return c.json({
+        recorded: true,
+        edited: applied.edited,
+        kikakusho: { eligibility: content.kikakusho.eligibility, fields: content.kikakusho.fields, warnings: content.kikakusho.warnings },
+        plainText: content.plainText,
+      });
     },
   );
 

@@ -13,8 +13,12 @@ export const KIKAKUSHO_API_PATH = "/v1/kikakusho";
 export const KIKAKUSHO_CONFIRM_PATH = "/v1/kikakusho/confirm";
 /** 앱의 홈 배너가 브라우저로 여는 웹의 이벤트 소개 화면 (GitHub Pages — 여기서 「ひとことを書く」로 작성 화면에 가요). 앱은 EXPO_PUBLIC_KIKAKUSHO_URL 로 바꿀 수 있어요 */
 export const KIKAKUSHO_WEB_URL = "https://atome9797.github.io/sdgs-compass/kikakusho/";
-/** 한마디의 최대 글자 수 (서버와 같게 줄바꿈 · 빈칸을 하나로 접은 뒤 UTF-16 단위로 세요) */
-export const HITOKOTO_MAX = 300;
+/** 한마디의 최대 글자 수 (서버와 같게 줄바꿈 · 빈칸을 하나로 접은 뒤 UTF-16 단위로 세요). 2026-12-02 에 300 → 3000 */
+export const HITOKOTO_MAX = 3000;
+/** 확인 화면에서 한 칸을 고칠 때의 최대 글자 수 (세는 방법은 한마디와 같아요). 서버가 알려 주는 editMaxLength 가 먼저예요 */
+export const KIKAKUSHO_EDIT_MAX = 3000;
+/** AI 가 보탠 문장의 끝에 붙는 표시 (서버의 AI_ADDED_MARK 와 같은 말). 본인이 고친 칸에는 글 안에 그대로 남을 수 있어요 */
+export const KIKAKUSHO_ADDED_MARK = "（AIが足した案）";
 /** 서버가 테마를 알려 주지 못할 때 보여 주는 테마 (퀘스트 #01) */
 export const KIKAKUSHO_FALLBACK_THEME = "身のまわりのプラスチックごみを、1つ減らすアイデア";
 /** AI 를 기다리는 최대 시간. 서버가 Claude 를 다시 부르는 시간까지 넉넉히 (앱이 fetch 에 걸어요) */
@@ -57,12 +61,21 @@ export interface KikakushoView {
   readonly hitokoto: string;
   /** 확인 전의 초안 번호 (preview 로 보냈고 대상일 때만). 이 번호로 confirmKikakusho 를 부르면 응모가 돼요 */
   readonly draftId: string | null;
+  /** 확인 화면에서 본인이 고쳐서 응모한 칸 (응모한 뒤에만. 그 전에는 빈 목록) */
+  readonly edited: readonly KikakushoFieldKey[];
 }
+
+/** 확인 화면에서 본인이 고친 칸: 키 → 고친 글. 고치지 않은 칸은 넣지 않아요 */
+export type KikakushoEdits = Readonly<Partial<Record<KikakushoFieldKey, string>>>;
+/** 확인 화면에서 「直す」로 연 칸: 키 → 지금 칸에 있는 글 (아직 고치지 않았을 수도 있어요) */
+export type KikakushoDrafts = Readonly<Partial<Record<KikakushoFieldKey, string>>>;
 
 export interface KikakushoStatus {
   readonly enabled: boolean;
   readonly theme: string;
   readonly maxLength: number;
+  /** 확인 화면에서 칸을 고칠 수 있으면 한 칸의 최대 글자 수. 고칠 수 없는 (옛) 서버면 null → 「直す」를 보이지 않아요 */
+  readonly editMaxLength: number | null;
   /** Google 로그인 버튼에 쓰는 웹 클라이언트 ID (공개값). 없으면 로그인할 수 없어요 */
   readonly googleClientId: string | null;
 }
@@ -86,10 +99,11 @@ export type KikakushoFailure =
   /** 확인하던 기획서(초안)를 서버가 더 들고 있지 않아요 (60분이 지났거나 서버가 다시 켜짐, 410) → 다시 만들기 */
   | { readonly kind: "expired" }
   /** 응모로 남기지 못했어요 (확정 때의 503) → 같은 초안으로 다시 누르기 */
-  | { readonly kind: "save" };
+  | { readonly kind: "save" }
+  /** 고친 칸을 서버가 받지 않았어요 (빈 칸 · 너무 긴 칸, 확정 때의 400 invalid_edit) → 고쳐서 다시 누르기 */
+  | { readonly kind: "edit" };
 
 export type KikakushoOutcome = { readonly ok: true; readonly value: KikakushoView } | { readonly ok: false; readonly failure: KikakushoFailure };
-export type ConfirmOutcome = { readonly ok: true } | { readonly ok: false; readonly failure: KikakushoFailure };
 
 /** 앱이 넘겨 주는 fetch (웹: window.fetch, 앱: React Native 의 fetch, 시험: 가짜). 시간 제한 · 취소 신호는 앱이 붙여요 */
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
@@ -107,9 +121,14 @@ export function apiBaseUrl(raw: string | null | undefined): string {
   return /^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(value) ? value : DEFAULT_API_BASE_URL;
 }
 
-/** 서버와 같은 방법으로 센 한마디의 글자 수 (줄바꿈 · 빈칸을 하나로 접고, 앞뒤 빈칸은 빼요) */
+/** 서버와 같은 방법으로 접은 글 (줄바꿈 · 빈칸을 하나로 접고, 앞뒤 빈칸은 빼요) */
+export function foldText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/** 서버와 같은 방법으로 센 한마디의 글자 수 */
 export function hitokotoLength(text: string): number {
-  return text.replace(/\s+/g, " ").trim().length;
+  return foldText(text).length;
 }
 
 /** 보내기 전에 확인해요. 문제가 없으면 null */
@@ -136,31 +155,45 @@ function str(value: unknown): string | null {
   return typeof value === "string" ? value.trim() : null;
 }
 
-/** 서버의 답(200)을 화면용 모양으로. 모양이 틀리면 null */
-export function parseKikakushoView(json: unknown): KikakushoView | null {
-  if (!isRecord(json) || !isRecord(json.kikakusho)) return null;
-  const k = json.kikakusho;
-  const eligibility = k.eligibility;
-  if (typeof eligibility !== "string" || !(KIKAKUSHO_ELIGIBILITIES as readonly string[]).includes(eligibility)) return null;
-  if (!isRecord(k.fields)) return null;
-  const rawFields = k.fields;
-
+/** 서버의 6칸({ text, added })을 화면용 모양으로. 모양이 틀리면 null */
+function parseFields(raw: unknown): Record<KikakushoFieldKey, KikakushoFieldView> | null {
+  if (!isRecord(raw)) return null;
   const fields = {} as Record<KikakushoFieldKey, KikakushoFieldView>;
   for (const key of KIKAKUSHO_FIELD_KEYS) {
-    const field = rawFields[key];
+    const field = raw[key];
     if (!isRecord(field)) return null;
     const text = str(field.text);
     const added = str(field.added);
     if (text === null || added === null) return null;
     fields[key] = { text, added: splitSentences(added) };
   }
+  return fields;
+}
+
+/** 〔要確認〕 이 남아 있는지 */
+function needsCheckOf(fields: Readonly<Record<KikakushoFieldKey, KikakushoFieldView>>): boolean {
+  return KIKAKUSHO_FIELD_KEYS.some((key) => [fields[key].text, ...fields[key].added].some((value) => value.includes(NEEDS_CHECK_MARK)));
+}
+
+/** AI 가 보탠 문장이 있는지 (본인이 고친 칸은 글 안에 표시가 남아 있을 수 있어요) */
+export function hasAddedMark(fields: Readonly<Record<KikakushoFieldKey, KikakushoFieldView>>): boolean {
+  return KIKAKUSHO_FIELD_KEYS.some((key) => fields[key].added.length > 0 || fields[key].text.includes(KIKAKUSHO_ADDED_MARK));
+}
+
+/** 서버의 답(200)을 화면용 모양으로. 모양이 틀리면 null */
+export function parseKikakushoView(json: unknown): KikakushoView | null {
+  if (!isRecord(json) || !isRecord(json.kikakusho)) return null;
+  const k = json.kikakusho;
+  const eligibility = k.eligibility;
+  if (typeof eligibility !== "string" || !(KIKAKUSHO_ELIGIBILITIES as readonly string[]).includes(eligibility)) return null;
+  const fields = parseFields(k.fields);
+  if (fields === null) return null;
   const ok = eligibility === "ok";
   if (ok && KIKAKUSHO_FIELD_KEYS.every((key) => fields[key].text === "" && fields[key].added.length === 0)) return null;
 
   const questions = Array.isArray(k.questions) ? k.questions.map(str).filter((q): q is string => q !== null && q !== "") : [];
   const plainText = ok ? str(json.plainText) : null;
   const masked = Array.isArray(json.maskedInInput) && json.maskedInInput.length > 0;
-  const all = KIKAKUSHO_FIELD_KEYS.flatMap((key) => [fields[key].text, ...fields[key].added]);
 
   return {
     eligibility: eligibility as KikakushoEligibility,
@@ -169,11 +202,81 @@ export function parseKikakushoView(json: unknown): KikakushoView | null {
     questions,
     plainText: plainText === "" ? null : plainText,
     masked,
-    needsCheck: all.some((value) => value.includes(NEEDS_CHECK_MARK)),
-    hasAdded: KIKAKUSHO_FIELD_KEYS.some((key) => fields[key].added.length > 0),
+    needsCheck: needsCheckOf(fields),
+    hasAdded: hasAddedMark(fields),
     recorded: json.recorded === true,
     hitokoto: str(json.hitokoto) ?? "",
     draftId: ok && json.recorded !== true ? draftIdOf(json.draft) : null,
+    edited: [],
+  };
+}
+
+/**
+ * 「直す」를 눌렀을 때 칸에 넣는 글: 서버의 복사용 글과 같은 모양이에요.
+ * 한마디에서 읽은 문장(끝에 「。」) + AI 가 보탠 문장마다 「（AIが足した案）」 → 「…する。小は少し安くする（AIが足した案）。」
+ */
+export function fieldEditText(field: KikakushoFieldView): string {
+  const text = field.text.trim();
+  const head = text === "" || /[。！？!?」』）)]$/.test(text) ? text : `${text}。`;
+  const added = field.added.map((sentence) => {
+    const end = /[。！？!?]$/.exec(sentence)?.[0] ?? "。";
+    return `${sentence.replace(/[。！？!?]$/, "")}${KIKAKUSHO_ADDED_MARK}${end}`;
+  });
+  return head + added.join("");
+}
+
+/** 고친 칸을 보내기 전에 확인해요. 문제가 없으면 null */
+export function checkEdit(text: string, max: number = KIKAKUSHO_EDIT_MAX): "empty" | "too_long" | null {
+  const length = foldText(text).length;
+  if (length === 0) return "empty";
+  if (length > max) return "too_long";
+  return null;
+}
+
+/** 「直す」로 연 칸이 AI 의 글과 달라졌는지 (줄바꿈 · 빈칸만 다르면 같아요) */
+export function isEditChanged(field: KikakushoFieldView, draft: string | undefined): boolean {
+  return draft !== undefined && foldText(draft) !== foldText(fieldEditText(field));
+}
+
+/** 확인 화면에 지금 보이는 글(연 칸은 고치는 글)에 〔要確認〕 · AI 가 보탠 문장이 남아 있는지 */
+export function reviewMarks(view: KikakushoView, drafts: KikakushoDrafts): { readonly needsCheck: boolean; readonly hasAdded: boolean } {
+  let needsCheck = false;
+  let hasAdded = false;
+  for (const key of KIKAKUSHO_FIELD_KEYS) {
+    const draft = drafts[key];
+    const field = view.fields[key];
+    const texts = draft !== undefined ? [draft] : [field.text, ...field.added];
+    if (texts.some((value) => value.includes(NEEDS_CHECK_MARK))) needsCheck = true;
+    if (draft !== undefined ? draft.includes(KIKAKUSHO_ADDED_MARK) : field.added.length > 0 || field.text.includes(KIKAKUSHO_ADDED_MARK)) hasAdded = true;
+  }
+  return { needsCheck, hasAdded };
+}
+
+/** 보낼 고친 칸: 「直す」로 연 칸 중 AI 의 글과 달라진 것만, 접은 글로 */
+export function collectEdits(view: KikakushoView, drafts: KikakushoDrafts): KikakushoEdits {
+  const edits: Partial<Record<KikakushoFieldKey, string>> = {};
+  for (const key of KIKAKUSHO_FIELD_KEYS) {
+    const draft = drafts[key];
+    if (draft !== undefined && isEditChanged(view.fields[key], draft)) edits[key] = foldText(draft);
+  }
+  return edits;
+}
+
+/** 확정의 답(200)으로 응모한 기획서를 만들어요. 고친 칸 · 복사용 글이 없으면(옛 서버) 확인한 그대로. 모양이 틀리면 null */
+function confirmedView(view: KikakushoView, json: unknown): KikakushoView | null {
+  if (!isRecord(json) || json.recorded !== true) return null;
+  const base: KikakushoView = { ...view, recorded: true, draftId: null };
+  const fields = isRecord(json.kikakusho) ? parseFields(json.kikakusho.fields) : null;
+  if (fields === null) return base;
+  const edited = Array.isArray(json.edited) ? KIKAKUSHO_FIELD_KEYS.filter((key) => (json.edited as unknown[]).includes(key)) : [];
+  const plainText = str(json.plainText);
+  return {
+    ...base,
+    fields,
+    edited,
+    plainText: plainText !== null && plainText !== "" ? plainText : view.plainText,
+    needsCheck: needsCheckOf(fields),
+    hasAdded: hasAddedMark(fields),
   };
 }
 
@@ -194,10 +297,12 @@ export async function fetchKikakushoStatus(baseUrl: string, fetchImpl: FetchLike
     const theme = str(json.theme);
     const maxLength = typeof json.maxLength === "number" && Number.isInteger(json.maxLength) && json.maxLength > 0 ? json.maxLength : HITOKOTO_MAX;
     const clientId = str(json.googleClientId);
+    const editMaxLength = typeof json.editMaxLength === "number" && Number.isInteger(json.editMaxLength) && json.editMaxLength > 0 ? json.editMaxLength : null;
     return {
       enabled: json.enabled,
       theme: theme !== null && theme !== "" ? theme : KIKAKUSHO_FALLBACK_THEME,
       maxLength,
+      editMaxLength,
       googleClientId: clientId !== null && /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId) ? clientId : null,
     };
   } catch {
@@ -258,20 +363,36 @@ export async function requestKikakusho(
   }
 }
 
-/** 「この内容で応募する」: 확인한 초안을 응모로 남겨요 (AI 를 다시 부르지 않아요). 던지지 않고 결과로 돌려줘요 */
-export async function confirmKikakusho(baseUrl: string, draftId: string, idToken: string, fetchImpl: FetchLike): Promise<ConfirmOutcome> {
+/**
+ * 「この内容で応募する」: 확인한 초안(view.draftId)을 응모로 남겨요 (AI 를 다시 부르지 않아요). 던지지 않고 결과로 돌려줘요.
+ * edits = 확인 화면에서 본인이 고친 칸 (collectEdits). 성공하면 응모된 기획서(고친 칸 · 복사용 글)를 돌려줘요
+ */
+export async function confirmKikakusho(baseUrl: string, view: KikakushoView, idToken: string, fetchImpl: FetchLike, edits: KikakushoEdits = {}): Promise<KikakushoOutcome> {
+  if (view.draftId === null) return { ok: false, failure: { kind: "expired" } };
   if (idToken.trim() === "") return { ok: false, failure: { kind: "login" } };
+  const fields = KIKAKUSHO_FIELD_KEYS.filter((key) => edits[key] !== undefined).length > 0 ? edits : null;
   try {
     const res = await fetchImpl(`${apiBaseUrl(baseUrl)}${KIKAKUSHO_CONFIRM_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken.trim()}` },
-      body: JSON.stringify({ draftId }),
+      body: JSON.stringify(fields ? { draftId: view.draftId, fields } : { draftId: view.draftId }),
     });
     if (res.ok) {
-      const json = await res.json();
-      return isRecord(json) && json.recorded === true ? { ok: true } : { ok: false, failure: { kind: "network" } };
+      const confirmed = confirmedView(view, await res.json());
+      return confirmed ? { ok: true, value: confirmed } : { ok: false, failure: { kind: "network" } };
     }
     if (res.status === 401) return { ok: false, failure: { kind: "login" } };
+    if (res.status === 400) {
+      // 고친 칸이 틀렸으면(빈 칸 · 너무 긺) 고쳐서 다시 누를 수 있어요
+      let code: unknown = null;
+      try {
+        const json = await res.json();
+        code = isRecord(json) && isRecord(json.error) ? json.error.code : null;
+      } catch {
+        // 본문을 읽지 못하면 초안 문제로 봐요
+      }
+      if (code === "invalid_edit") return { ok: false, failure: { kind: "edit" } };
+    }
     // 410 = 초안이 없어졌어요. 400 · 413 · 404 도 같은 초안으로는 다시 해도 안 되니, 다시 만들도록 안내해요
     if (res.status === 410 || res.status === 400 || res.status === 413 || res.status === 404) return { ok: false, failure: { kind: "expired" } };
     if (res.status === 503) return { ok: false, failure: { kind: "save" } };
@@ -320,5 +441,7 @@ export function failureMessage(failure: KikakushoFailure): { key: MessageKey; pa
       return { key: "kikakusho.error.expired" };
     case "save":
       return { key: "kikakusho.error.save" };
+    case "edit":
+      return { key: "kikakusho.error.edit", params: { max: KIKAKUSHO_EDIT_MAX } };
   }
 }

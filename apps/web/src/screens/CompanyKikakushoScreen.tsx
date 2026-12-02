@@ -30,8 +30,9 @@ import {
   type ResearchStatus,
   type ResearchStrength,
 } from "@sdgs-compass/core/companyKikakusho";
-import { KIKAKUSHO_FIELD_KEYS, KIKAKUSHO_FIELD_LABEL_KEYS } from "@sdgs-compass/core/kikakusho";
+import { KIKAKUSHO_FIELD_KEYS, KIKAKUSHO_FIELD_LABEL_KEYS, hasAddedMark } from "@sdgs-compass/core/kikakusho";
 import type { TFunction } from "@sdgs-compass/core/messages";
+import { KikakushoFieldText } from "@/components/KikakushoFieldText";
 import { Banner, Button, Empty, Field, ScreenHead, Tag } from "@/components/ui";
 import { clearCompanyCode, formatJst, loadCompanyCode, saveCompanyCode } from "@/lib/companyCode";
 import { browserSessionStorage } from "@/lib/googleLogin";
@@ -297,7 +298,7 @@ function EntryDetail({ code, id, onCodeRejected, t, showLangNote }: { code: stri
   if (load.kind === "loading") return <p className="muted">{t("company.loading")}</p>;
   if (load.kind === "error") return <ErrorBanner failure={load.failure} t={t} />;
   const entry = load.value;
-  const hasAdded = KIKAKUSHO_FIELD_KEYS.some((key) => entry.fields[key].added.length > 0);
+  const hasAdded = hasAddedMark(entry.fields);
 
   return (
     <div className="stack">
@@ -317,19 +318,18 @@ function EntryDetail({ code, id, onCodeRejected, t, showLangNote }: { code: stri
           <dd lang="ja">{entry.hitokoto}</dd>
           {KIKAKUSHO_FIELD_KEYS.map((key) => (
             <Fragment key={key}>
-              <dt>{t(KIKAKUSHO_FIELD_LABEL_KEYS[key])}</dt>
+              <dt className="kikakusho-field__label">
+                {t(KIKAKUSHO_FIELD_LABEL_KEYS[key])}
+                {/* 응모자가 확인 화면에서 AI 의 초안을 직접 고친 칸 */}
+                {entry.edited.includes(key) ? <Tag tone="success">{t("company.edited")}</Tag> : null}
+              </dt>
               <dd lang="ja">
-                {entry.fields[key].text}
-                {entry.fields[key].added.map((sentence, index) => (
-                  <span key={`${index}-${sentence}`} className="kikakusho-added">
-                    {sentence}
-                    <span className="tag tag--warning">{t("kikakusho.added")}</span>
-                  </span>
-                ))}
+                <KikakushoFieldText field={entry.fields[key]} addedLabel={t("kikakusho.added")} />
               </dd>
             </Fragment>
           ))}
         </dl>
+        {entry.edited.length > 0 ? <p className="small muted">{t("company.editedNote")}</p> : null}
         {hasAdded ? <p className="small muted">{t("company.addedNote")}</p> : null}
       </section>
 

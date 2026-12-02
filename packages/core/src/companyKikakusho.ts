@@ -48,6 +48,8 @@ export interface CompanyEntryView {
   readonly theme: string;
   readonly hitokoto: string;
   readonly fields: Readonly<Record<KikakushoFieldKey, KikakushoFieldView>>;
+  /** 응모자가 확인 화면에서 AI 의 초안을 직접 고친 칸 (없으면 빈 목록) */
+  readonly edited: readonly KikakushoFieldKey[];
   readonly status: ResearchStatus;
   readonly strength: ResearchStrength | null;
   /** 다 된 보고서 (없으면 null) */
@@ -152,6 +154,7 @@ export function parseCompanyEntry(json: unknown): CompanyEntryView | null {
     theme: str(json.theme) ?? "",
     hitokoto: str(json.hitokoto) ?? "",
     fields,
+    edited: Array.isArray(json.edited) ? KIKAKUSHO_FIELD_KEYS.filter((key) => (json.edited as unknown[]).includes(key)) : [],
     status,
     strength: strengthOf(research.strength),
     report: report !== null && report.trim() !== "" ? report : null,

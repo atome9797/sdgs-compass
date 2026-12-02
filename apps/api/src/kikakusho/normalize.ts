@@ -47,8 +47,8 @@ const MAX_FIELD_LENGTH = 200;
 const MAX_REASON_LENGTH = 200;
 const MAX_QUESTION_LENGTH = 100;
 const MAX_QUESTIONS = 3;
-/** 운영 가이드의 기준은 「全体で300字ほど」. 넉넉히 450자를 넘으면 알려요 */
-const LONG_TOTAL = 450;
+/** 운영 가이드의 기준은 「全体で300字ほど」. 넉넉히 450자를 넘으면 알려요 (본인이 고친 기획서에도 같은 기준) */
+export const LONG_TOTAL = 450;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -88,6 +88,11 @@ describe("parseCompanyEntry", () => {
     expect(view).toMatchObject({ status: "done", strength: "medium", report: "根拠の強さ：ふつう\n## 要点\n- ある[1]", searches: 5 });
   });
 
+  it("응모자가 직접 고친 칸 (6칸의 키만, 순서는 기획서 순서). 없으면 빈 목록", () => {
+    expect(parseCompanyEntry({ id: ID, fields: FIELDS, edited: ["metric", "who", "nope", 3], research: { status: "queued" } })?.edited).toEqual(["who", "metric"]);
+    expect(parseCompanyEntry({ id: ID, fields: FIELDS, research: { status: "queued" } })?.edited).toEqual([]);
+  });
+
   it("다 된 것이 아니면 보고서는 null, 모양이 틀리면 null", () => {
     expect(parseCompanyEntry({ id: ID, fields: FIELDS, research: { status: "running", report: "途中" } })?.report).toBeNull();
     expect(parseCompanyEntry({ id: ID, fields: { who: FIELDS.who }, research: { status: "done" } })).toBeNull();

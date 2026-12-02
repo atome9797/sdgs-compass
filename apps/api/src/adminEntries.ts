@@ -3,8 +3,9 @@
 // - 시트에 그대로 붙이는 모양으로 만들어요: 날짜는 일본 시간 글자, 판정 · 상태는 일본어. 계산은 모두 여기서 해요(시험할 수 있게)
 // - 입상 연락 · 상품 안내에만 써요. 시트도 2027-01-31 까지 지워요 (docs/ai-kikakusho.md 의 「응모 기록」)
 import { QUEST_EVENT } from "@sdgs-compass/core/questEvent";
+import { editedKeysOf } from "./kikakusho/edits";
 import { fieldText } from "./kikakusho/render";
-import { FIELD_KEYS, FIELD_LABELS } from "./kikakusho/rules";
+import { FIELD_KEYS, FIELD_LABELS, type FieldKey } from "./kikakusho/rules";
 import { ENTRANT_LABEL_SQL, type QueryPool } from "./researchStore";
 
 /** 한 번에 내보내는 최대 건수. 넘으면 새것부터 이만큼만 (truncated: true) */
@@ -73,6 +74,9 @@ export const ENTRY_COLUMNS: readonly string[] = [
   "根拠の強さ",
   "応募者コード",
   ID_COLUMN,
+  // 2026-12-02 추가: 확인 화면에서 본인이 고친 칸. 이미 쓰고 있는 시트의 열 너비가 어긋나지 않게 맨 뒤에 붙여요
+  "本人が直した欄",
+  "直す前のAIの案",
 ];
 
 const ELIGIBILITY_LABELS: Readonly<Record<string, string>> = { ok: "対象", no_method: "方法がない", off_theme: "テーマ外", needs_review: "要確認" };
@@ -116,11 +120,32 @@ function stringsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "") : [];
 }
 
-/** DB 의 kikakusho(jsonb)에서 한 칸의 글. 모양이 틀리면 빈 글 */
-function fieldOf(kikakusho: unknown, key: (typeof FIELD_KEYS)[number]): string {
-  const fields = isRecord(kikakusho) && isRecord(kikakusho.fields) ? kikakusho.fields : {};
-  const field = fields[key];
+/** 칸의 모양({ text, added })에서 글. 모양이 틀리면 빈 글 */
+function textOf(field: unknown): string {
   return isRecord(field) ? fieldText({ text: stringOf(field.text), added: stringOf(field.added) }) : "";
+}
+
+/** DB 의 kikakusho(jsonb)에서 한 칸의 글. 모양이 틀리면 빈 글 */
+function fieldOf(kikakusho: unknown, key: FieldKey): string {
+  const fields = isRecord(kikakusho) && isRecord(kikakusho.fields) ? kikakusho.fields : {};
+  return textOf(fields[key]);
+}
+
+/** 「④ どうする？」 → 「④」 */
+function fieldNumber(key: FieldKey): string {
+  return FIELD_LABELS[key].split(" ")[0] ?? key;
+}
+
+/** 본인이 고친 칸의 고치기 전(AI 의 칸): 「④ …」를 줄마다 */
+function originalsOf(kikakusho: unknown, edited: readonly FieldKey[]): string {
+  const original = isRecord(kikakusho) && isRecord(kikakusho.original) ? kikakusho.original : {};
+  return edited
+    .map((key) => {
+      const text = textOf(original[key]);
+      return text === "" ? "" : `${fieldNumber(key)} ${text}`;
+    })
+    .filter((line) => line !== "")
+    .join("\n");
 }
 
 type Period = "before" | "open" | "after";
@@ -159,6 +184,7 @@ export function buildEntriesTable(page: AdminEntriesPage, options: TableOptions)
     const k = row.kikakusho;
     const questions = isRecord(k) ? stringsOf(k.questions) : [];
     const warnings = isRecord(k) ? stringsOf(k.warnings) : [];
+    const edited = editedKeysOf(k);
     // 근거 보고서는 대상(ok)만 조사해요. 줄이 아직 없으면 「調査待ち」, 대상이 아니면 빈칸
     const research = row.researchStatus !== null ? (RESEARCH_LABELS[row.researchStatus] ?? row.researchStatus) : row.eligibility === "ok" ? "調査待ち" : "";
     return [
@@ -177,6 +203,8 @@ export function buildEntriesTable(page: AdminEntriesPage, options: TableOptions)
       row.researchStatus === "done" && row.researchStrength !== null ? (STRENGTH_LABELS[row.researchStrength] ?? "") : "",
       row.entrant,
       row.id,
+      edited.map(fieldNumber).join("、"),
+      originalsOf(k, edited),
     ];
   });
 

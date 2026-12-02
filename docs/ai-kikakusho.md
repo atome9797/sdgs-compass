@@ -74,7 +74,7 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 | 응답 | 뜻 |
 | --- | --- |
 | `200` | `kikakusho`(판정 · 이유 · 6칸 · 질문 · 경고), `plainText`(DM 용, 대상일 때만), `markdown`(표), `hitokoto`(가린 뒤), `maskedInInput`, `model`, `rulesVersion`, `usage` |
-| `400` · `413` | 본문이 JSON 이 아니거나, 한마디가 비었거나 300자를 넘거나, 테마가 100자를 넘거나, 본문이 8KB 를 넘을 때 |
+| `400` · `413` | 본문이 JSON 이 아니거나, 한마디가 비었거나 3000자를 넘거나, 테마가 100자를 넘거나, 본문이 32KB 를 넘을 때 |
 | `401` | 토큰이 없거나 틀릴 때 |
 | `429` | 한 시간의 횟수(`KIKAKUSHO_HOURLY_LIMIT`)를 넘었을 때. `Retry-After` 머리말을 봐요 |
 | `502` | Claude API 가 실패했거나 답을 쓸 수 없을 때 (자세한 내용은 서버 기록에 상태 번호만) |
@@ -91,7 +91,7 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 - 관리자 토큰은 웹에 넣지 않았어요 — 공개 저장소와 브라우저에서 그대로 보이기 때문이에요. 대신 서버가 Google 의 ID 토큰을 확인해요(서명 · 받는 쪽 = 우리 클라이언트 ID · 발급자 · 만료 · 메일 확인). `apps/api/src/kikakusho/googleAuth.ts`
 - 켜기: `ANTHROPIC_API_KEY` · `GOOGLE_CLIENT_ID` 가 있고 `KIKAKUSHO_PUBLIC=on` 일 때만. 하나라도 없으면 꺼져 있고(웹은 「いまは試験版をお休みしています。」), 서버 기록에 무엇이 빠졌는지 남겨요.
 - 기획서 형식으로만 답해요
-  - 테마는 서버가 정해요(`KIKAKUSHO_PUBLIC_THEME`, 기본은 퀘스트 #01 의 테마). 요청에서는 **한마디(300자)만** 받아요.
+  - 테마는 서버가 정해요(`KIKAKUSHO_PUBLIC_THEME`, 기본은 퀘스트 #01 의 테마). 요청에서는 **한마디(3000자까지 — 2026-12-02 에 300자에서 늘렸어요)만** 받아요. 줄바꿈 · 빈칸은 하나로 접은 뒤에 세요.
   - 답은 Structured Outputs 의 6칸 JSON 으로만 오고, `normalize.ts` 가 칸마다 길이를 자르고(200자), 대상이 아니면 칸을 비워요. 한마디 안의 지시는 규칙(시스템 프롬프트)이 무시하게 해요.
   - 복사용 글의 마지막 줄은 「この企画書は、ひとことをもとにAIが整えた下書きです。」(운영팀이 만든 것과 구별).
 - 횟수 한도 (넘으면 `429` + `Retry-After`, 본문의 `error.scope` · `error.retryAfter`)
@@ -109,16 +109,23 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
   - 대상이 아니면(`no_method` · `off_theme` · `needs_review`) 지금처럼 바로 남기고 다시 쓰도록 안내해요(운영팀이 나중에 다시 볼 수 있게).
   - 초안은 서버 **메모리에만** 두고(DB 에 쓰지 않아요), 한 사람에 하나 · **60분**까지예요. 서버가 다시 켜지면 사라져요 → 웹이 「もう一度企画書にしてください」를 안내해요. `apps/api/src/kikakusho/drafts.ts`
   - 초안 번호는 128비트 난수이고, 같은 Google 계정이어야 쓸 수 있어요. `preview` 를 보내지 않는 옛 웹 · 앱은 지금처럼 바로 남겨요.
+- **확인 화면에서 칸 고치기 (2026-12-02 추가):** 마음에 들지 않으면 AI 를 다시 부르지 않고, 칸마다 「直す」로 직접 고쳐서 응모할 수 있어요 (`apps/api/src/kikakusho/edits.ts`).
+  - 웹은 「直す」로 연 칸 중 **AI 의 글과 달라진 칸만** `fields`(키 → 고친 글)로 보내요. 한 칸 **3000자까지**, 비면 안 돼요. 줄바꿈 · 빈칸은 하나로 접고, 연락처처럼 보이는 것은 AI 의 결과와 같이 가려요.
+  - 「直す」를 누르면 칸에 AI 의 글이 그대로 들어가요. AI 가 보탠 문장에는 「（AIが足した案）」가 붙어 있고, 응모자가 남겨 두면 글 안에 그대로 남아요 (화면은 같은 표시로 그려요). 그대로 쓸 때는 표시를 남겨 달라고 안내해요.
+  - 고친 칸은 응모자의 글이 돼요: `text` 에 고친 글, `added` 는 비워요. DB 의 `kikakusho` 에는 `edited`(고친 칸) · `original`(고치기 전의 AI 의 칸)을 함께 남겨요. `original` 은 운영팀의 시트에만 나오고, 응모자 · 기업의 화면에는 보내지 않아요.
+  - 고친 칸이 있으면 복사용 글을 다시 만들고, 마지막 한 줄은 「この企画書は、ひとことをもとにAIが整えた下書きを、本人が直したものです。」예요. 〔要確認〕 · 「長い」 경고도 고친 글로 다시 봐요.
+  - AI 의 글과 같은 글을 보내면 고치지 않은 것으로 봐요. 기록(로그)에는 고친 칸의 **수**만 남겨요.
+  - `GET /v1/kikakusho` 의 `editMaxLength` 가 「칸을 고칠 수 있는 서버」라는 표시예요. 웹은 이게 있을 때만 「直す」를 보여요 (배포 순서가 어긋나도 고친 글이 사라지지 않게).
 
 ```bash
 curl https://<API 주소>/v1/kikakusho
-# {"enabled":true,"theme":"…","maxLength":300,"login":"google","googleClientId":"…apps.googleusercontent.com"}
+# {"enabled":true,"theme":"…","maxLength":3000,"editMaxLength":3000,"login":"google","googleClientId":"…apps.googleusercontent.com"}
 curl -X POST https://<API 주소>/v1/kikakusho -H "Content-Type: application/json" \
   -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"hitokoto":"…","preview":true}'
 # … "recorded":false,"draft":{"id":"<초안 번호>","expiresAt":"…"}
 curl -X POST https://<API 주소>/v1/kikakusho/confirm -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"draftId":"<초안 번호>"}'
-# {"recorded":true}
+  -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"draftId":"<초안 번호>","fields":{"action":"<고친 글>"}}'
+# {"recorded":true,"edited":["action"],"kikakusho":{"eligibility":"ok","fields":{…},"warnings":[]},"plainText":"…"}
 ```
 
 `POST /v1/kikakusho`
@@ -126,18 +133,19 @@ curl -X POST https://<API 주소>/v1/kikakusho/confirm -H "Content-Type: applica
 | 응답 | 뜻 |
 | --- | --- |
 | `200` | `kikakusho`(판정 · 이유 · 6칸 · 질문 · 경고), `plainText`(복사용, 대상일 때만), `hitokoto`(가린 뒤), `maskedInInput`, `theme`, `rulesVersion`, `recorded`(응모로 남았는지), `draft`(preview 이고 대상일 때만: `id` · `expiresAt`) — 모델 이름 · 토큰 수 · 메일은 싣지 않아요 |
-| `400` · `413` | 본문이 JSON 이 아니거나, 한마디가 비었거나 300자를 넘거나, 본문이 4KB 를 넘을 때 (횟수를 쓰지 않아요) |
+| `400` · `413` | 본문이 JSON 이 아니거나, 한마디가 비었거나 3000자를 넘거나, 본문이 32KB 를 넘을 때 (횟수를 쓰지 않아요) |
 | `401` | 로그인하지 않았거나 ID 토큰이 틀리거나 지났을 때 (`error.code` = `login_required`, `error.reason` = `missing` · `invalid` · `expired` · `unverified_email`) |
 | `429` | 횟수 한도. `error.scope` = `user` · `hourly` · `daily` |
 | `502` | Claude API 가 실패했거나 답을 쓸 수 없을 때 (응모로 남기지 않아요) |
 | `503` | 꺼져 있을 때 |
 
-`POST /v1/kikakusho/confirm` (본문은 `draftId` 하나, 1KB 까지 · 횟수를 쓰지 않아요)
+`POST /v1/kikakusho/confirm` (본문은 `draftId` 와, 고친 칸이 있으면 `fields`. 64KB 까지 · 횟수를 쓰지 않아요)
 
 | 응답 | 뜻 |
 | --- | --- |
-| `200` | `{"recorded":true}` — 응모로 남겼어요. 같은 번호는 다시 못 써요 |
-| `400` · `413` | `draftId` 가 없거나 모양이 틀릴 때 |
+| `200` | 응모로 남겼어요. 같은 번호는 다시 못 써요. `recorded: true` · `edited`(실제로 바뀐 칸) · `kikakusho`(판정 · 6칸 · 경고 — 고친 칸이 들어간 것) · `plainText`(복사용) |
+| `400` | `invalid_edit` — `fields` 가 틀렸을 때 (모르는 칸 · 글이 아님 · 빈 칸 · 3000자 넘음). 초안은 그대로라 고쳐서 다시 누르면 돼요 |
+| `400` · `413` | `draftId` 가 없거나 모양이 틀릴 때 · 본문이 64KB 를 넘을 때 |
 | `401` | 로그인 (위와 같아요) |
 | `410` | `draft_expired` — 번호가 없거나 · 60분이 지났거나 · 다시 만들어 바뀌었거나 · 다른 사람의 것 (구별해서 알려 주지 않아요) |
 | `503` | 꺼져 있거나, 남기지 못했을 때 (초안은 그대로라 다시 누르면 돼요) |
@@ -156,6 +164,7 @@ curl -X POST https://<API 주소>/v1/kikakusho/confirm -H "Content-Type: applica
 - `quest.entrants`: Google 계정(sub) · 메일 · 프로필 이름. 기획서를 한 번이라도 만든 사람만(로그인만 한 사람은 남기지 않아요).
 - `quest.entries`: 버튼을 누를 때마다 한 건 — 테마 · 한마디(연락처를 가린 뒤) · 판정 · 6칸(JSON) · 복사용 글 · 규칙 버전 · 시각. 같은 사람이 고쳐 쓰면 여러 건이에요.
 - 서버의 DB 세션은 읽기 전용이고, 응모를 남길 때만 `BEGIN READ WRITE` 로 써요. 표는 배포 때 `db:setup`(`DB_AUTO_SETUP=1`)이 만들어요(몇 번을 올려도 같아요).
+- 한마디의 글자 수 조건은 2026-12-02 에 300 → 3000 으로 바꿨어요. `db/quest.sql` 끝의 `DO` 블록이 이미 있는 표의 조건(`entries_hitokoto_check`)을 바꿔 달아요 — 배포 때 `db:setup` 이 올리고, 이미 3000 이면 아무것도 하지 않아요. 본인이 확인 화면에서 고친 기획서는 `kikakusho` 안에 `edited` · `original` 이 더 있어요(표는 그대로).
 - 응모 기간(12/3 23:59 JST) 뒤에 만든 것은 버튼이 그대로 기록하지만, 선정할 때 날짜로 걸러요. 기록은 **2027-01-31 까지** 지워요.
 
 Neon 의 SQL Editor 에서 보기 (선정용):
@@ -175,7 +184,8 @@ SELECT e.created_at AT TIME ZONE 'Asia/Tokyo' AS jst, p.display_name, p.email, e
 
 - 서버: `GET /v1/admin/quest/entries` (관리자 토큰 `Authorization: Bearer <ADMIN_API_TOKEN>`). 시트에 그대로 붙이는 표(`summary` · `columns` · `rows`, 모두 글자)를 돌려줘요 — `apps/api/src/adminEntries.ts`. 새것부터 2,000건까지
 - 시트: [`apps/api/sheets/quest-entries.gs`](../apps/api/sheets/quest-entries.gs) (Apps Script). 토큰은 코드에 적지 않고 **스크립트 속성**에 넣어요
-- 열: 応募日時（日本時間） · 受付期間(○ / 受付前 / 締切後) · 同じ人の最新(○ — 기간 안의 응모 중 그 사람의 가장 새것) · 名前 · メール · AIの判定（参考） · ひとこと · ①〜⑥(AI 가 보탠 문장에는 「（AIが足した案）」) · 判定の理由 · AIからの質問 · 確認が必要なこと · 根拠レポート · 根拠の強さ · 応募者コード(기업용 화면의 표시와 같아요) · ID
+- 열: 応募日時（日本時間） · 受付期間(○ / 受付前 / 締切後) · 同じ人の最新(○ — 기간 안의 응모 중 그 사람의 가장 새것) · 名前 · メール · AIの判定（参考） · ひとこと · ①〜⑥(AI 가 보탠 문장에는 「（AIが足した案）」) · 判定の理由 · AIからの質問 · 確認が必要なこと · 根拠レポート · 根拠の強さ · 応募者コード(기업용 화면의 표시와 같아요) · ID · 本人が直した欄(「④、⑥」) · 直す前のAIの案(「④ …」 줄마다)
+  - 마지막 두 열은 2026-12-02 에 더했어요. 이미 쓰고 있는 시트의 열 너비가 어긋나지 않게 **맨 뒤**에 붙였어요 (Apps Script 는 다시 붙여 넣지 않아도 돼요)
 - 맨 앞의 **運営メモ** 열은 운영팀이 쓰는 칸이에요. 갱신해도 응모 ID 마다 남아요(목록에서 사라진 응모의 메모도 맨 아래에 남겨요). 다른 열은 매번 덮어쓰니 메모는 이 열에만 쓰고, 열을 끼워 넣거나 머리글 이름을 바꾸지 않아요
 - 1행: 최종 갱신 · 기간 안의 응모 수(사람 수) · 전체 수 · 마감. 갱신에 실패하면 1행에만 이유가 나오고 표는 그대로예요. 실패가 이어지면 Apps Script 가 계정 메일로 알려요
 - 응모자가 쓴 글은 수식 · 날짜 · 숫자로 바뀌지 않게 글자 그대로 넣어요 (`=` 로 시작하는 한마디가 수식으로 돌지 않아요)
@@ -255,7 +265,7 @@ curl -s -H "Authorization: Bearer $COMPANY_ACCESS_CODE" "https://sdgs-compass-ap
 
 | 응답 | 뜻 |
 | --- | --- |
-| `200` | 목록: `items`(id · createdAt · entrant · hitokoto · summary(③) · research{status, strength, finishedAt}) · `counts`{entries, researched} · `hasMore`. 상세: theme · hitokoto · `fields`(6칸) · research{status · strength · report · sources · searches · finishedAt} — status 는 `pending`(아직) · `queued` · `running` · `done` · `failed` · `skipped` |
+| `200` | 목록: `items`(id · createdAt · entrant · hitokoto · summary(③) · research{status, strength, finishedAt}) · `counts`{entries, researched} · `hasMore`. 상세: theme · hitokoto · `fields`(6칸) · `edited`(응모자가 확인 화면에서 직접 고친 칸 — 화면에 「本人が直した」) · research{status · strength · report · sources · searches · finishedAt} — status 는 `pending`(아직) · `queued` · `running` · `done` · `failed` · `skipped` |
 | `400` | limit(1~50) · offset · id(UUID) 가 틀렸을 때 |
 | `401` | 코드가 없거나 틀릴 때 |
 | `404` | 없는 기획서 (대상이 아닌 것도) |

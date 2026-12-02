@@ -1,6 +1,7 @@
 // 운영팀의 응모 목록 표 (buildEntriesTable): 일본 시간 · 응모 기간 · 같은 사람의 최신 · 일본어 판정 · 근거 보고서의 상태 (사람 · 메일은 가짜 값)
 import { describe, expect, it } from "vitest";
 import { type AdminEntryRow, ENTRY_COLUMNS, ID_COLUMN, buildEntriesTable, formatJst } from "./adminEntries";
+import { applyEdits } from "./kikakusho/edits";
 import { normalizeKikakusho } from "./kikakusho/normalize";
 import { fieldText } from "./kikakusho/render";
 import { AI_ADDED_MARK, EXAMPLE_NO_METHOD, EXAMPLE_OK, FIELD_KEYS, FIELD_LABELS } from "./kikakusho/rules";
@@ -38,10 +39,10 @@ describe("formatJst", () => {
 });
 
 describe("buildEntriesTable", () => {
-  it("열: 일시 · 기간 · 최신 · 이름 · 메일 · 판정 · 한마디 · ①〜⑥ … 마지막은 ID. 칸은 모두 글자", () => {
+  it("열: 일시 · 기간 · 최신 · 이름 · 메일 · 판정 · 한마디 · ①〜⑥ … ID, 그 뒤에 본인이 고친 칸(12/2 추가 — 이미 쓰는 시트의 열이 밀리지 않게 맨 뒤). 칸은 모두 글자", () => {
     expect(ENTRY_COLUMNS.slice(0, 7)).toEqual(["応募日時（日本時間）", "受付期間", "同じ人の最新", "名前", "メール", "AIの判定（参考）", "ひとこと"]);
     expect(ENTRY_COLUMNS.slice(7, 13)).toEqual(FIELD_KEYS.map((key) => FIELD_LABELS[key]));
-    expect(ENTRY_COLUMNS.at(-1)).toBe(ID_COLUMN);
+    expect(ENTRY_COLUMNS.slice(-3)).toEqual([ID_COLUMN, "本人が直した欄", "直す前のAIの案"]);
 
     const entry = row("aaaa1111", "2026-11-30T10:41:00Z");
     const table = buildEntriesTable({ rows: [entry], total: 1 }, { now: NOW });
@@ -52,6 +53,16 @@ describe("buildEntriesTable", () => {
     expect(cells.slice(0, 7)).toEqual(["2026/11/30 19:41", "○", "○", "テスト aaaa1111", "aaaa1111@example.com", "対象", entry.hitokoto]);
     expect(cells[column(ID_COLUMN)]).toBe(entry.id);
     expect(cells[column("応募者コード")]).toBe("AAAA11");
+    expect(cells[column("本人が直した欄")]).toBe("");
+    expect(cells[column("直す前のAIの案")]).toBe("");
+  });
+
+  it("본인이 고친 칸: 칸에는 고친 글, 「本人が直した欄」에 번호, 「直す前のAIの案」에 고치기 전의 AI 의 글 (줄마다)", () => {
+    const { kikakusho } = applyEdits(OK, { metric: "1週間の重さ。", action: "量を選べるようにする。" });
+    const [cells] = buildEntriesTable({ rows: [row("gggg7777", "2026-12-02T03:00:00Z", { kikakusho })], total: 1 }, { now: NOW }).rows;
+    expect(cells[column(FIELD_LABELS.action)]).toBe("量を選べるようにする。");
+    expect(cells[column("本人が直した欄")]).toBe("④、⑥");
+    expect(cells[column("直す前のAIの案")]).toBe(`④ ${fieldText(OK.fields.action)}\n⑥ ${fieldText(OK.fields.metric)}`);
   });
 
   it("6칸은 보여 줄 글로 (AI 가 보탠 문장에는 표시). 질문은 「・」 줄, 경고는 일본어", () => {

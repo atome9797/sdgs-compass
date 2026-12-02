@@ -1121,6 +1121,16 @@ a.chip { text-decoration: none; }
 .review .section__title:focus-visible { outline: 3px solid var(--primary); outline-offset: 4px; }
 .review__hitokoto { border-left: 4px solid var(--primary); padding: 4px 0 4px 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .review__actions { padding-bottom: 8px; }
+/* 확인 화면에서 칸 고치기: 칸 이름 옆에 「直す」 · 「AIの案に戻す」, 누르면 그 자리에 쓰는 칸 (길면 칸 안에서 스크롤) */
+.kikakusho-field__label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.review-field__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.review-field__btn { flex: none; display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 4px; background: none; border: 0; color: var(--primary); font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer; }
+.review-field__btn:hover:not(:disabled) { text-decoration: underline; }
+.review-field__btn:disabled { color: var(--text-muted); cursor: default; }
+.review-field__edit { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.review-field__edit .textarea { min-height: 0; font-weight: 500; overflow-y: auto; }
+.review-field__count { align-self: flex-end; }
+.kikakusho-mark { margin: 0 4px; vertical-align: 1px; }
 
 /* ───────── 한마디 → 기획서를 기다리는 동안 (components/KikakushoLoading) ───────── */
 /* AI 가 쓰는 동안: 게임의 「Now Loading」 화면 — 의뢰 창(#37) 모양 · 칸칸이 차는 막대 · 하나씩 켜지는 단계 · TIPS. 답이 오면 「完了！」 */

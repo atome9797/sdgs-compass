@@ -1,6 +1,7 @@
 // 퀘스트 응모 기록 (db/quest.sql): 웹의 버튼으로 만든 한마디 · 기획서를 Google 로그인한 사람과 함께 남겨요.
 // 입상 연락에만 써요. 서버의 DB 세션은 읽기 전용이라, 여기서만 BEGIN READ WRITE 로 트랜잭션을 열어 써요.
 // 값은 모두 자리표($1 …)로 넘겨요.
+import type { EditedKikakusho } from "./kikakusho/edits";
 import type { Kikakusho } from "./kikakusho/normalize";
 import type { GoogleUser } from "./kikakusho/googleAuth";
 
@@ -9,7 +10,8 @@ export interface QuestEntry {
   readonly theme: string;
   /** 연락처를 가린 뒤의 한마디 */
   readonly hitokoto: string;
-  readonly kikakusho: Kikakusho;
+  /** 본인이 확인 화면에서 고쳤으면 edited(고친 칸) · original(고치기 전의 AI 의 칸)도 함께 남아요 (kikakusho/edits.ts) */
+  readonly kikakusho: Kikakusho | EditedKikakusho;
   readonly plainText: string | null;
   readonly rulesVersion: string;
 }

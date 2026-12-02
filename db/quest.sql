@@ -27,10 +27,10 @@ CREATE TABLE IF NOT EXISTS quest.entries (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   entrant_id     uuid NOT NULL REFERENCES quest.entrants(id) ON DELETE CASCADE,
   theme          text NOT NULL CHECK (char_length(theme) BETWEEN 1 AND 100),
-  -- 연락처를 가린 뒤의 한마디
-  hitokoto       text NOT NULL CHECK (char_length(hitokoto) BETWEEN 1 AND 300),
+  -- 연락처를 가린 뒤의 한마디 (3000자까지 — 2026-12-02 에 300 에서 늘렸어요. 이미 있는 표는 아래의 「한마디의 글자 수」가 고쳐요)
+  hitokoto       text NOT NULL CHECK (char_length(hitokoto) BETWEEN 1 AND 3000),
   eligibility    text NOT NULL CHECK (eligibility IN ('ok', 'no_method', 'off_theme', 'needs_review')),
-  -- 6칸 · 이유 · 질문 · 경고 (서버의 Kikakusho 모양 그대로)
+  -- 6칸 · 이유 · 질문 · 경고 (서버의 Kikakusho 모양 그대로). 본인이 확인 화면에서 고쳤으면 edited(고친 칸) · original(고치기 전의 AI 의 칸)도
   kikakusho      jsonb NOT NULL CHECK (jsonb_typeof(kikakusho) = 'object'),
   -- 복사용 글 (대상일 때만)
   plain_text     text,
@@ -39,6 +39,20 @@ CREATE TABLE IF NOT EXISTS quest.entries (
 );
 
 CREATE INDEX IF NOT EXISTS entries_entrant_created_idx ON quest.entries (entrant_id, created_at DESC);
+
+-- 한마디의 글자 수 (2026-12-02): 300자 → 3000자. 위의 CREATE TABLE 은 이미 있는 표를 바꾸지 않아서, 조건을 바꿔 달아요.
+-- 이름은 PostgreSQL 이 붙인 그대로(entries_hitokoto_check). 이미 3000 이면 아무것도 하지 않아요 (배포할 때마다 올려도 같은 결과)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'quest.entries'::regclass AND conname = 'entries_hitokoto_check' AND pg_get_constraintdef(oid) LIKE '%3000%'
+  ) THEN
+    ALTER TABLE quest.entries DROP CONSTRAINT IF EXISTS entries_hitokoto_check;
+    ALTER TABLE quest.entries ADD CONSTRAINT entries_hitokoto_check CHECK (char_length(hitokoto) BETWEEN 1 AND 3000);
+  END IF;
+END
+$$;
 CREATE INDEX IF NOT EXISTS entries_created_idx ON quest.entries (created_at DESC);
 
 -- ----------------------------------------------------------------------------

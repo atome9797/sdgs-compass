@@ -5,7 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { type AdminEntriesReader, MAX_EXPORT_ROWS, buildEntriesTable } from "./adminEntries";
 import type { PublicLimits } from "./kikakusho/config";
-import { DRAFT_ID_PATTERN, type DraftStore, createDraftStore } from "./kikakusho/drafts";
+import { DRAFT_ID_PATTERN, type Draft, type DraftLookup, type DraftStore, createDraftStore } from "./kikakusho/drafts";
 import { KikakushoEditError, MAX_EDIT_LENGTH, applyEdits, parseEdits } from "./kikakusho/edits";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
@@ -41,7 +41,7 @@ export interface KikakushoPublicDeps {
   readonly entries: EntryStore;
   /** 응모로 남긴 뒤에 불러요 (근거 보고서의 일꾼을 깨워요). 여기서 던져도 응답은 그대로예요 */
   readonly onRecorded?: (entry: { readonly eligibility: Eligibility }) => void;
-  /** 확인 전의 기획서(초안)를 맡아 두는 곳. 없으면 메모리에 만들어요 (시험에서 바꿔 끼워요) */
+  /** 확인 전의 기획서(초안)를 맡아 두는 곳. 운영 서버는 DB(createPgDraftStore), 없으면 메모리에 만들어요 (시험에서 바꿔 끼워요) */
   readonly drafts?: DraftStore;
   /** 시험에서 시계를 바꿔 끼워요 */
   readonly now?: () => number;
@@ -435,7 +435,15 @@ export function createApp(deps: AppDeps): Hono {
       const plainText = renderPlainText(result.hitokoto, k, SELF_AI_NOTE);
       const content = { theme: open.theme, hitokoto: result.hitokoto, kikakusho: k, plainText, rulesVersion: result.rulesVersion };
       // 확인 화면이 있으면: 대상(ok)인 기획서는 초안으로 맡아 두고, 응모자가 「この内容で応募する」를 누를 때 남겨요
-      const draft = preview && drafts && k.eligibility === "ok" ? drafts.put(user.sub, content) : null;
+      // 초안을 맡기지 못하면(DB 가 잠깐 안 됨) 예전처럼 바로 응모로 남겨요 → 웹은 확인 화면 없이 「応募完了」를 보여요
+      let draft: Draft | null = null;
+      if (preview && drafts && k.eligibility === "ok") {
+        try {
+          draft = await drafts.put(user.sub, content);
+        } catch (error) {
+          log({ at: new Date().toISOString(), level: "error", msg: "kikakusho_draft_failed", error: error instanceof Error ? error.name : "unknown" });
+        }
+      }
       // 그 밖에는 바로 응모로 남겨요. 남기지 못해도 기획서는 돌려주고, 웹이 「記録できませんでした」를 알려요
       let recorded = false;
       if (draft === null) {
@@ -508,7 +516,14 @@ export function createApp(deps: AppDeps): Hono {
         throw error;
       }
 
-      const found = drafts.find(id, user.sub);
+      let found: DraftLookup;
+      try {
+        found = await drafts.find(id, user.sub);
+      } catch (error) {
+        // 초안을 읽지 못했어요 (DB 가 잠깐 안 됨) → 초안은 그대로라 다시 누르면 돼요
+        log({ at: new Date().toISOString(), level: "error", msg: "kikakusho_confirm", result: "draft_read_failed", error: error instanceof Error ? error.name : "unknown" });
+        return c.json(errorBody("unavailable", "the kikakusho could not be read; try again"), 503);
+      }
       if (found.kind !== "ok") {
         log({ at: new Date().toISOString(), msg: "kikakusho_confirm", result: found.kind });
         return c.json(errorBody("draft_expired", "this kikakusho is no longer kept; make it again"), 410);
@@ -526,7 +541,10 @@ export function createApp(deps: AppDeps): Hono {
       // 기록에는 고친 칸의 수만 (글은 남기지 않아요)
       log({ at: new Date().toISOString(), msg: "kikakusho_confirm", result: recorded ? "recorded" : "save_failed", eligibility: content.kikakusho.eligibility, edited: applied.edited.length });
       if (!recorded) return c.json(errorBody("unavailable", "the entry could not be recorded; try again"), 503);
-      drafts.remove(id);
+      // 응모는 남았어요. 초안을 지우지 못해도 60분 뒤에는 못 쓰고, 다음에 치워요
+      await drafts.remove(id).catch((error: unknown) =>
+        log({ at: new Date().toISOString(), level: "error", msg: "kikakusho_draft_remove_failed", error: error instanceof Error ? error.name : "unknown" }),
+      );
       // 응모된 기획서 (고친 칸 · 다시 본 경고 · 복사용 글). 웹은 이것으로 「応募完了」 화면을 그려요
       return c.json({
         recorded: true,

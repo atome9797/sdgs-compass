@@ -10,6 +10,7 @@ import { createClaudeModel } from "./kikakusho/generate";
 import { createGoogleVerifier } from "./kikakusho/googleAuth";
 import { createClaudeResearchModel } from "./kikakusho/research";
 import { createPgRepo } from "./pgRepo";
+import { createPgDraftStore } from "./kikakusho/drafts";
 import { createPgEntryStore } from "./questEntries";
 import { type ResearchRunner, createResearchRunner } from "./researchRunner";
 import { createPgResearchStore } from "./researchStore";
@@ -78,6 +79,8 @@ function main(): void {
           verifier: createGoogleVerifier({ clientId: ai.googleClientId }),
           googleClientId: ai.googleClientId,
           entries: createPgEntryStore(pool),
+          // 확인 화면의 초안도 DB 에 (무료 서버가 잠들거나 다시 켜져도 남게)
+          drafts: createPgDraftStore(pool),
           // 대상 기획서가 들어오면 일꾼을 깨워요 (차례는 settle 분 뒤 — DB 가 정해요)
           onRecorded: runner ? ({ eligibility }) => (eligibility === "ok" ? runner.wake() : undefined) : undefined,
         }

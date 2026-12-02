@@ -103,23 +103,43 @@ curl -X POST https://<API 주소>/v1/admin/kikakusho \
 
   - 하루 200회 × 한 건 약 $0.01~0.02 → **하루 최대 약 $2~4** 예요(어림). 세 한도가 다 남아 있을 때만 하나씩 써요. 횟수는 서버 프로세스의 메모리에서 세서, 다시 배포하면 처음부터 세요.
   - 그래도 혹시 모르니 Claude Console 의 **Spend limits** 에서 이 키가 속한 워크스페이스(또는 조직)의 월 사용 한도를 걸어 두면 가장 확실해요. 이 서버만의 워크스페이스와 키를 따로 만들어 한도를 걸면 다른 용도와 섞이지 않아요 ([Workspaces](https://platform.claude.com/docs/en/manage-claude/workspaces), [Rate limits](https://platform.claude.com/docs/en/api/rate-limits)).
-- CORS: 공개 주소만 허용한 주소(`CORS_ORIGINS`)의 브라우저에 `POST` 를 열었어요. 머리말은 `Content-Type` · `Authorization` 만 받고 쿠키는 받지 않아요. 웹이 429 의 `Retry-After` 를 읽을 수 있게 열어 뒀어요.
+- CORS: 공개 주소(`/v1/kikakusho` · `/v1/kikakusho/confirm`)만 허용한 주소(`CORS_ORIGINS`)의 브라우저에 `POST` 를 열었어요. 머리말은 `Content-Type` · `Authorization` 만 받고 쿠키는 받지 않아요. 웹이 429 의 `Retry-After` 를 읽을 수 있게 열어 뒀어요.
+- **응모 전에 확인 (2026-12-02 추가):** 웹은 `preview: true` 를 보내요. 그러면 대상(`ok`)인 기획서는 **아직 남기지 않고** 초안 번호(`draft.id`)를 돌려줘요. 응모자가 기획서를 읽고 「この内容で応募する」를 누르면 `POST /v1/kikakusho/confirm` 으로 **보여 준 그대로** 남겨요(AI 를 다시 부르지 않아요). 「ひとことを書き直す」로 돌아가 다시 만들면 앞의 초안은 못 써요.
+  - 대상이 아니면(`no_method` · `off_theme` · `needs_review`) 지금처럼 바로 남기고 다시 쓰도록 안내해요(운영팀이 나중에 다시 볼 수 있게).
+  - 초안은 서버 **메모리에만** 두고(DB 에 쓰지 않아요), 한 사람에 하나 · **60분**까지예요. 서버가 다시 켜지면 사라져요 → 웹이 「もう一度企画書にしてください」를 안내해요. `apps/api/src/kikakusho/drafts.ts`
+  - 초안 번호는 128비트 난수이고, 같은 Google 계정이어야 쓸 수 있어요. `preview` 를 보내지 않는 옛 웹 · 앱은 지금처럼 바로 남겨요.
 
 ```bash
 curl https://<API 주소>/v1/kikakusho
 # {"enabled":true,"theme":"…","maxLength":300,"login":"google","googleClientId":"…apps.googleusercontent.com"}
 curl -X POST https://<API 주소>/v1/kikakusho -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"hitokoto":"…"}'
+  -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"hitokoto":"…","preview":true}'
+# … "recorded":false,"draft":{"id":"<초안 번호>","expiresAt":"…"}
+curl -X POST https://<API 주소>/v1/kikakusho/confirm -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <Google 의 ID 토큰>" -d '{"draftId":"<초안 번호>"}'
+# {"recorded":true}
 ```
+
+`POST /v1/kikakusho`
 
 | 응답 | 뜻 |
 | --- | --- |
-| `200` | `kikakusho`(판정 · 이유 · 6칸 · 질문 · 경고), `plainText`(복사용, 대상일 때만), `hitokoto`(가린 뒤), `maskedInInput`, `theme`, `rulesVersion`, `recorded`(응모로 남았는지) — 모델 이름 · 토큰 수 · 메일은 싣지 않아요 |
+| `200` | `kikakusho`(판정 · 이유 · 6칸 · 질문 · 경고), `plainText`(복사용, 대상일 때만), `hitokoto`(가린 뒤), `maskedInInput`, `theme`, `rulesVersion`, `recorded`(응모로 남았는지), `draft`(preview 이고 대상일 때만: `id` · `expiresAt`) — 모델 이름 · 토큰 수 · 메일은 싣지 않아요 |
 | `400` · `413` | 본문이 JSON 이 아니거나, 한마디가 비었거나 300자를 넘거나, 본문이 4KB 를 넘을 때 (횟수를 쓰지 않아요) |
 | `401` | 로그인하지 않았거나 ID 토큰이 틀리거나 지났을 때 (`error.code` = `login_required`, `error.reason` = `missing` · `invalid` · `expired` · `unverified_email`) |
 | `429` | 횟수 한도. `error.scope` = `user` · `hourly` · `daily` |
 | `502` | Claude API 가 실패했거나 답을 쓸 수 없을 때 (응모로 남기지 않아요) |
 | `503` | 꺼져 있을 때 |
+
+`POST /v1/kikakusho/confirm` (본문은 `draftId` 하나, 1KB 까지 · 횟수를 쓰지 않아요)
+
+| 응답 | 뜻 |
+| --- | --- |
+| `200` | `{"recorded":true}` — 응모로 남겼어요. 같은 번호는 다시 못 써요 |
+| `400` · `413` | `draftId` 가 없거나 모양이 틀릴 때 |
+| `401` | 로그인 (위와 같아요) |
+| `410` | `draft_expired` — 번호가 없거나 · 60분이 지났거나 · 다시 만들어 바뀌었거나 · 다른 사람의 것 (구별해서 알려 주지 않아요) |
+| `503` | 꺼져 있거나, 남기지 못했을 때 (초안은 그대로라 다시 누르면 돼요) |
 
 웹의 API 주소는 빌드할 때 `NEXT_PUBLIC_API_URL` 로 바꿀 수 있어요(없으면 Render). Google 클라이언트 ID 는 웹이 `GET /v1/kikakusho` 에서 받아서, 웹을 다시 빌드할 필요가 없어요.
 

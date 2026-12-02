@@ -9,6 +9,8 @@ import type { MessageKey } from "./messages";
 /** 운영 서버(Render). 웹은 NEXT_PUBLIC_API_URL 로 바꿀 수 있어요 */
 export const DEFAULT_API_BASE_URL = "https://sdgs-compass-api.onrender.com";
 export const KIKAKUSHO_API_PATH = "/v1/kikakusho";
+/** 확인한 기획서(초안)를 응모로 남기는 주소 (「この内容で応募する」) */
+export const KIKAKUSHO_CONFIRM_PATH = "/v1/kikakusho/confirm";
 /** 앱의 홈 배너가 브라우저로 여는 웹의 이벤트 소개 화면 (GitHub Pages — 여기서 「ひとことを書く」로 작성 화면에 가요). 앱은 EXPO_PUBLIC_KIKAKUSHO_URL 로 바꿀 수 있어요 */
 export const KIKAKUSHO_WEB_URL = "https://atome9797.github.io/sdgs-compass/kikakusho/";
 /** 한마디의 최대 글자 수 (서버와 같게 줄바꿈 · 빈칸을 하나로 접은 뒤 UTF-16 단위로 세요) */
@@ -53,6 +55,8 @@ export interface KikakushoView {
   readonly recorded: boolean;
   /** 서버가 받은 한마디 (연락처 같은 부분을 가린 뒤). 없으면 빈 문자열 */
   readonly hitokoto: string;
+  /** 확인 전의 초안 번호 (preview 로 보냈고 대상일 때만). 이 번호로 confirmKikakusho 를 부르면 응모가 돼요 */
+  readonly draftId: string | null;
 }
 
 export interface KikakushoStatus {
@@ -78,9 +82,14 @@ export type KikakushoFailure =
   /** AI 가 답하지 못했어요 (502) */
   | { readonly kind: "ai" }
   /** 서버에 닿지 않았거나, 시간이 넘었거나, 알 수 없는 답이에요 */
-  | { readonly kind: "network" };
+  | { readonly kind: "network" }
+  /** 확인하던 기획서(초안)를 서버가 더 들고 있지 않아요 (60분이 지났거나 서버가 다시 켜짐, 410) → 다시 만들기 */
+  | { readonly kind: "expired" }
+  /** 응모로 남기지 못했어요 (확정 때의 503) → 같은 초안으로 다시 누르기 */
+  | { readonly kind: "save" };
 
 export type KikakushoOutcome = { readonly ok: true; readonly value: KikakushoView } | { readonly ok: false; readonly failure: KikakushoFailure };
+export type ConfirmOutcome = { readonly ok: true } | { readonly ok: false; readonly failure: KikakushoFailure };
 
 /** 앱이 넘겨 주는 fetch (웹: window.fetch, 앱: React Native 의 fetch, 시험: 가짜). 시간 제한 · 취소 신호는 앱이 붙여요 */
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
@@ -164,7 +173,15 @@ export function parseKikakushoView(json: unknown): KikakushoView | null {
     hasAdded: KIKAKUSHO_FIELD_KEYS.some((key) => fields[key].added.length > 0),
     recorded: json.recorded === true,
     hitokoto: str(json.hitokoto) ?? "",
+    draftId: ok && json.recorded !== true ? draftIdOf(json.draft) : null,
   };
+}
+
+/** 서버의 draft: { id, expiresAt } 에서 번호만. 모양이 틀리면 null (그러면 확인 화면 없이 지금처럼) */
+function draftIdOf(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  const id = str(value.id);
+  return id !== null && /^[A-Za-z0-9_-]{16,64}$/.test(id) ? id : null;
 }
 
 /** 버튼을 쓸 수 있는지와 테마. 닿지 않으면 null (화면은 그래도 버튼을 보여 줘요) */
@@ -193,15 +210,24 @@ function retryAfterOf(value: string | null): number | null {
   return Number(value.trim());
 }
 
-/** 한마디를 보내서 기획서를 받아요. idToken = Google 로그인의 ID 토큰. 던지지 않고 결과(ok / failure)로 돌려줘요 */
-export async function requestKikakusho(baseUrl: string, hitokoto: string, idToken: string, fetchImpl: FetchLike): Promise<KikakushoOutcome> {
+/**
+ * 한마디를 보내서 기획서를 받아요. idToken = Google 로그인의 ID 토큰. 던지지 않고 결과(ok / failure)로 돌려줘요.
+ * preview = 응모 전에 확인하는 화면이 있으면 true: 대상인 기획서는 아직 남지 않고 view.draftId 가 와요 (옛 서버는 지금처럼 바로 남겨요)
+ */
+export async function requestKikakusho(
+  baseUrl: string,
+  hitokoto: string,
+  idToken: string,
+  fetchImpl: FetchLike,
+  options: { readonly preview?: boolean } = {},
+): Promise<KikakushoOutcome> {
   if (checkHitokoto(hitokoto) !== null) return { ok: false, failure: { kind: "invalid" } };
   if (idToken.trim() === "") return { ok: false, failure: { kind: "login" } };
   try {
     const res = await fetchImpl(`${apiBaseUrl(baseUrl)}${KIKAKUSHO_API_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken.trim()}` },
-      body: JSON.stringify({ hitokoto }),
+      body: JSON.stringify(options.preview ? { hitokoto, preview: true } : { hitokoto }),
     });
     if (res.ok) {
       const view = parseKikakushoView(await res.json());
@@ -228,6 +254,29 @@ export async function requestKikakusho(baseUrl: string, hitokoto: string, idToke
     return { ok: false, failure: { kind: "network" } };
   } catch {
     // 닿지 않았거나, 앱이 건 시간 제한 · 취소로 멈췄어요
+    return { ok: false, failure: { kind: "network" } };
+  }
+}
+
+/** 「この内容で応募する」: 확인한 초안을 응모로 남겨요 (AI 를 다시 부르지 않아요). 던지지 않고 결과로 돌려줘요 */
+export async function confirmKikakusho(baseUrl: string, draftId: string, idToken: string, fetchImpl: FetchLike): Promise<ConfirmOutcome> {
+  if (idToken.trim() === "") return { ok: false, failure: { kind: "login" } };
+  try {
+    const res = await fetchImpl(`${apiBaseUrl(baseUrl)}${KIKAKUSHO_CONFIRM_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken.trim()}` },
+      body: JSON.stringify({ draftId }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      return isRecord(json) && json.recorded === true ? { ok: true } : { ok: false, failure: { kind: "network" } };
+    }
+    if (res.status === 401) return { ok: false, failure: { kind: "login" } };
+    // 410 = 초안이 없어졌어요. 400 · 413 · 404 도 같은 초안으로는 다시 해도 안 되니, 다시 만들도록 안내해요
+    if (res.status === 410 || res.status === 400 || res.status === 413 || res.status === 404) return { ok: false, failure: { kind: "expired" } };
+    if (res.status === 503) return { ok: false, failure: { kind: "save" } };
+    return { ok: false, failure: { kind: "network" } };
+  } catch {
     return { ok: false, failure: { kind: "network" } };
   }
 }
@@ -267,5 +316,9 @@ export function failureMessage(failure: KikakushoFailure): { key: MessageKey; pa
       return { key: "kikakusho.error.ai" };
     case "network":
       return { key: "kikakusho.error.network" };
+    case "expired":
+      return { key: "kikakusho.error.expired" };
+    case "save":
+      return { key: "kikakusho.error.save" };
   }
 }

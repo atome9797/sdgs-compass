@@ -4,6 +4,7 @@
 // 따로 입력하는 것은 없어요 — 이름은 Google 계정의 프로필 이름 그대로, 메일은 입상 연락에만 써요. 만든 기획서는 퀘스트 응모로 남아요.
 // 규칙(6칸 모양 · 테마 고정)과 횟수 한도는 서버가 지키고(docs/ai-kikakusho.md), 이 화면은 로그인 · 보내기 · 그리기만 해요.
 // 로그인(ID 토큰)은 이 탭에서만 기억해요. 결과(기획서)는 브라우저에 저장하지 않아요.
+// 대상인 기획서는 먼저 확인 화면(「企画書ができました」)에서 읽고, 「この内容で応募する」를 눌러야 응모가 돼요(서버가 그때 남겨요). 「ひとことを書き直す」면 쓰는 칸으로 돌아가요.
 // 응모를 마치면(대상 · 기록됨 · 응모 기간 안) 「応募完了！」 화면 → 「完了」 단추로 홈. 확인 메시지(시각 · 한마디 · ③)는 이 기기의 「メッセージ」에 남겨요(lib/questNotices.ts).
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -16,6 +17,7 @@ import {
   KIKAKUSHO_STATUS_TIMEOUT_MS,
   KIKAKUSHO_TIMEOUT_MS,
   checkHitokoto,
+  confirmKikakusho,
   failureMessage,
   fetchKikakushoStatus,
   hitokotoLength,
@@ -39,8 +41,19 @@ import { buildHref, ROUTES } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 
-/** loading 의 finished = 답이 와서 「完了！」를 잠깐 보여 주는 중. done 의 submittedAt = 응모를 마쳤으면 그 시각(ISO) → 「応募完了！」 화면 */
-type Phase = { kind: "idle" } | { kind: "loading"; finished: boolean } | { kind: "done"; view: KikakushoView; submittedAt: string | null } | { kind: "error"; text: string };
+/**
+ * loading 의 finished = 답이 와서 「完了！」를 잠깐 보여 주는 중.
+ * review = 대상인 기획서를 응모 전에 확인하는 중 (confirming = 「この内容で応募する」를 보내는 중, error = 확정에 실패한 안내).
+ * done 의 submittedAt = 응모를 마쳤으면 그 시각(ISO) → 「応募完了！」 화면
+ */
+type Phase =
+  | { kind: "idle" }
+  | { kind: "loading"; finished: boolean }
+  | { kind: "review"; view: KikakushoView; confirming: boolean; error: string | null }
+  | { kind: "done"; view: KikakushoView; submittedAt: string | null }
+  | { kind: "error"; text: string };
+/** 「この内容で応募する」는 AI 를 부르지 않아서 짧게 기다려요 */
+const CONFIRM_TIMEOUT_MS = 30_000;
 type Notice = { tone: "success" | "danger"; text: string } | null;
 /** idle = 아직 준비 중 (스크립트를 불러오는 중) */
 type GisState = "idle" | "ready" | "failed";
@@ -142,6 +155,56 @@ function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view
   );
 }
 
+/** 응모 전의 확인 화면: 「企画書ができました」 → 내 한마디 → 기획서 → 「この内容で応募する」 · 「ひとことを書き直す」 */
+function Review({
+  view,
+  hitokoto,
+  confirming,
+  error,
+  locale,
+  onConfirm,
+  onRewrite,
+  t,
+}: {
+  view: KikakushoView;
+  hitokoto: string;
+  confirming: boolean;
+  error: string | null;
+  locale: Locale;
+  onConfirm: () => void;
+  onRewrite: () => void;
+  t: TFunction;
+}) {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  // 화면이 바뀌었으니 맨 위의 제목으로 (읽어 주는 도구도 따라가요)
+  useEffect(() => headingRef.current?.focus(), []);
+  return (
+    <>
+      <section className="card card--pad stack review" aria-labelledby="review-title" data-testid="kikakusho-review">
+        <h2 id="review-title" ref={headingRef} tabIndex={-1} className="section__title focus-target">
+          {t("kikakusho.review.title")}
+        </h2>
+        <Banner tone="info">{t("kikakusho.review.lead")}</Banner>
+        <div className="review__hitokoto">
+          <p className="small muted strong">{t("kikakusho.inputLabel")}</p>
+          <p lang="ja">{hitokoto}</p>
+        </div>
+      </section>
+      <KikakushoResult view={view} showLangNote={locale === "ko"} hideRecorded t={t} />
+      <div className="stack stack--sm review__actions">
+        <div aria-live="polite">{error ? <Banner tone="danger">{error}</Banner> : null}</div>
+        <Button block onClick={onConfirm} disabled={confirming} aria-busy={confirming || undefined} data-testid="kikakusho-confirm">
+          {confirming ? t("kikakusho.review.confirming") : t("kikakusho.review.confirm")}
+        </Button>
+        <Button variant="secondary" block onClick={onRewrite} disabled={confirming}>
+          {t("kikakusho.review.rewrite")}
+        </Button>
+        <p className="small muted">{t("kikakusho.review.note")}</p>
+      </div>
+    </>
+  );
+}
+
 /** 응모를 마친 화면: 「応募完了！」 창 → 「完了」(홈) → 응모한 기획서(복사) → 「書き直して、もう一度」 */
 function Submitted({ view, submittedAt, locale, onRetry, t }: { view: KikakushoView; submittedAt: string; locale: Locale; onRetry: () => void; t: TFunction }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -192,6 +255,9 @@ export function KikakushoScreen() {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const requestRef = useRef<AbortController | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  /** 「ひとことを書き直す」로 돌아왔으면 쓰는 칸에 바로 커서를 둬요 */
+  const focusInputRef = useRef(false);
   const googleButtonRef = useRef<HTMLDivElement | null>(null);
 
   // 버튼을 쓸 수 있는지 · 테마 · Google 클라이언트 ID 를 물어봐요
@@ -220,9 +286,13 @@ export function KikakushoScreen() {
     [],
   );
 
-  // 결과 · 오류가 나오면 그곳으로 (읽어 주는 도구도 따라가요)
+  // 결과 · 오류가 나오면 그곳으로 (읽어 주는 도구도 따라가요). 다시 쓰러 돌아왔으면 쓰는 칸으로
   useEffect(() => {
     if (phase.kind === "done" || phase.kind === "error") resultRef.current?.focus();
+    if (phase.kind === "idle" && focusInputRef.current) {
+      focusInputRef.current = false;
+      inputRef.current?.focus();
+    }
   }, [phase.kind]);
 
   const onCredential = useCallback((credential: string | undefined) => {
@@ -283,6 +353,16 @@ export function KikakushoScreen() {
   const unreachable = statusLoaded && status === null;
   const loading = phase.kind === "loading";
 
+  /** 응모를 마쳤으면(대상 · 기록됨 · 응모 기간 안) 이 기기의 「メッセージ」에 확인 메시지를 남기고 그 시각을 돌려줘요 — 화면을 바로 떠나도 남게 먼저 */
+  const finishSubmission = (view: KikakushoView, written: string): string | null => {
+    const now = Date.now();
+    const submittedAt = view.eligibility === "ok" && view.recorded && eventPhase(now) === "open" ? new Date(now).toISOString() : null;
+    if (submittedAt !== null) {
+      addNotice({ id: `quest-${now.toString(36)}`, questId: QUEST_EVENT.id, submittedAt, hitokoto: view.hitokoto || written.trim(), summary: view.fields.summary.text });
+    }
+    return submittedAt;
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (loading || off || !login) return;
@@ -302,24 +382,22 @@ export function KikakushoScreen() {
     const controller = new AbortController();
     requestRef.current = controller;
     const timer = setTimeout(() => controller.abort(), KIKAKUSHO_TIMEOUT_MS);
-    const outcome = await requestKikakusho(webApiBaseUrl(), hitokoto, login.token, fetchWithSignal(controller.signal));
+    // 확인 화면이 있으니 preview 로 보내요: 대상인 기획서는 아직 남지 않고 초안 번호(draftId)가 와요
+    const outcome = await requestKikakusho(webApiBaseUrl(), hitokoto, login.token, fetchWithSignal(controller.signal), { preview: true });
     clearTimeout(timer);
     // 화면을 떠났으면 그리지 않아요
     if (requestRef.current !== controller) return;
     if (outcome.ok) {
       const view = outcome.value;
-      // 응모를 마쳤으면(대상 · 기록됨 · 응모 기간 안) 이 기기의 「メッセージ」에 확인 메시지를 남겨요 — 화면을 바로 떠나도 남게 먼저
-      const now = Date.now();
-      const submittedAt = view.eligibility === "ok" && view.recorded && eventPhase(now) === "open" ? new Date(now).toISOString() : null;
-      if (submittedAt !== null) {
-        addNotice({ id: `quest-${now.toString(36)}`, questId: QUEST_EVENT.id, submittedAt, hitokoto: view.hitokoto || hitokoto.trim(), summary: view.fields.summary.text });
-      }
+      // 대상이고 초안 번호가 왔으면 → 확인 화면. 아니면(대상이 아님 · 옛 서버가 이미 남김) 지금처럼 결과로
+      const review = view.eligibility === "ok" && view.draftId !== null;
+      const submittedAt = review ? null : finishSubmission(view, hitokoto);
       // 로딩 화면에 「完了！」를 잠깐 보여 준 뒤 결과로 (움직임 줄이기면 바로)
       setPhase({ kind: "loading", finished: true });
       if (!reduced) await sleep(FINISH_MS);
       if (requestRef.current !== controller) return;
       requestRef.current = null;
-      setPhase({ kind: "done", view, submittedAt });
+      setPhase(review ? { kind: "review", view, confirming: false, error: null } : { kind: "done", view, submittedAt });
       return;
     }
     requestRef.current = null;
@@ -328,7 +406,72 @@ export function KikakushoScreen() {
     setPhase({ kind: "error", text: t(message.key, message.params) });
   };
 
+  // 「この内容で応募する」: 확인한 초안을 응모로 남겨요 (AI 는 다시 부르지 않아요)
+  const confirm = async () => {
+    if (phase.kind !== "review" || phase.confirming || !login) return;
+    const { view } = phase;
+    if (view.draftId === null) return;
+    // 로그인이 곧 만료되면 먼저 다시 로그인해요 (쓰는 칸으로 돌아가요. 한마디는 그대로예요)
+    if (!isFresh(login.profile, Date.now())) {
+      logout();
+      setPhase({ kind: "error", text: t("kikakusho.error.login") });
+      return;
+    }
+    setPhase({ kind: "review", view, confirming: true, error: null });
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const timer = setTimeout(() => controller.abort(), CONFIRM_TIMEOUT_MS);
+    const outcome = await confirmKikakusho(webApiBaseUrl(), view.draftId, login.token, fetchWithSignal(controller.signal));
+    clearTimeout(timer);
+    if (requestRef.current !== controller) return;
+    requestRef.current = null;
+    if (outcome.ok) {
+      const recordedView: KikakushoView = { ...view, recorded: true, draftId: null };
+      setPhase({ kind: "done", view: recordedView, submittedAt: finishSubmission(recordedView, hitokoto) });
+      return;
+    }
+    const message = failureMessage(outcome.failure);
+    const text = t(message.key, message.params);
+    if (outcome.failure.kind === "login") {
+      logout();
+      setPhase({ kind: "error", text });
+    } else if (outcome.failure.kind === "expired") {
+      // 초안이 없어졌어요 → 쓰는 칸으로 (한마디는 그대로라 「企画書にする」만 다시 누르면 돼요)
+      setPhase({ kind: "error", text });
+    } else {
+      // 남기지 못했거나 닿지 않았어요 → 같은 화면에서 다시 누를 수 있어요
+      setPhase({ kind: "review", view, confirming: false, error: text });
+    }
+  };
+
+  // 「ひとことを書き直す」: 쓰는 칸으로 돌아가요 (쓴 한마디는 그대로)
+  const rewrite = () => {
+    if (phase.kind === "review" && phase.confirming) return;
+    focusInputRef.current = true;
+    setPhase({ kind: "idle" });
+  };
+
   const head = <ScreenHead title={t("kikakusho.title")} back={buildHref(ROUTES.kikakusho)} backLabel={t("event.backToEvent")} side={<Tag tone="info">{t("kikakusho.badge")}</Tag>} />;
+
+  // 대상인 기획서가 나왔으면: 응모 전의 확인 화면 (쓰는 칸 대신)
+  if (phase.kind === "review") {
+    return (
+      <div className="screen">
+        {head}
+        {closed ? <Banner tone="warning">{t("event.closedWriteNote")}</Banner> : null}
+        <Review
+          view={phase.view}
+          hitokoto={phase.view.hitokoto || hitokoto.trim()}
+          confirming={phase.confirming}
+          error={phase.error}
+          locale={locale}
+          onConfirm={() => void confirm()}
+          onRewrite={rewrite}
+          t={t}
+        />
+      </div>
+    );
+  }
 
   // 응모를 마쳤으면: 「応募完了！」 화면 (쓰는 칸 대신)
   if (phase.kind === "done" && phase.submittedAt !== null) {
@@ -361,6 +504,7 @@ export function KikakushoScreen() {
           {(props) => (
             <textarea
               {...props}
+              ref={inputRef}
               className="textarea"
               value={hitokoto}
               onChange={(event) => setHitokoto(event.target.value)}

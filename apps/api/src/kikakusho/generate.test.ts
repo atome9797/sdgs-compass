@@ -62,10 +62,12 @@ describe("generateKikakusho", () => {
 describe("checkKikakushoRequest", () => {
   it("빈 글 · 너무 긴 글 · 문자열이 아닌 값은 받지 않아요", () => {
     expect(() => checkKikakushoRequest({ hitokoto: " ", theme: THEME })).toThrow(KikakushoInputError);
-    expect(() => checkKikakushoRequest({ hitokoto: "あ".repeat(301), theme: THEME })).toThrow(KikakushoInputError);
+    expect(() => checkKikakushoRequest({ hitokoto: "あ".repeat(3001), theme: THEME })).toThrow(KikakushoInputError);
     expect(() => checkKikakushoRequest({ hitokoto: "ok", theme: "テ".repeat(101) })).toThrow(KikakushoInputError);
     expect(() => checkKikakushoRequest({ hitokoto: 1, theme: THEME })).toThrow(KikakushoInputError);
     expect(() => checkKikakushoRequest({ hitokoto: "ok" })).toThrow(KikakushoInputError);
-    expect(checkKikakushoRequest({ hitokoto: "あ".repeat(300), theme: THEME }).hitokoto).toHaveLength(300);
+    // 2026-12-02: 3000자까지 (줄바꿈 · 빈칸은 접은 뒤에 세요)
+    expect(checkKikakushoRequest({ hitokoto: "あ".repeat(3000), theme: THEME }).hitokoto).toHaveLength(3000);
+    expect(checkKikakushoRequest({ hitokoto: `${"あ".repeat(2999)}\n\n\n `, theme: THEME }).hitokoto).toHaveLength(2999);
   });
 });

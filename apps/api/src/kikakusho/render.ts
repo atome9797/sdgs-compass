@@ -31,8 +31,9 @@ export function fieldText(field: KikakushoField): string {
   return `${sentence(field.text)}${markAdded(field.added)}`;
 }
 
+/** AI 가 보탠 문장이 있는지. 본인이 고친 칸은 added 가 비어 있고, 남겨 둔 「（AIが足した案）」 표시가 글 안에 있어요 */
 function hasAdded(kikakusho: Kikakusho): boolean {
-  return FIELD_KEYS.some((key) => kikakusho.fields[key].added.trim() !== "");
+  return FIELD_KEYS.some((key) => kikakusho.fields[key].added.trim() !== "" || kikakusho.fields[key].text.includes(AI_ADDED_MARK));
 }
 
 /** 대상(ok)일 때만 기획서를 만들어요. 아니면 null. note = 마지막 한 줄 (운영팀이 만들면 AI_NOTE, 본인이 버튼으로 만들면 SELF_AI_NOTE) */

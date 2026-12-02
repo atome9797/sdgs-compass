@@ -5,23 +5,34 @@
 // 규칙(6칸 모양 · 테마 고정)과 횟수 한도는 서버가 지키고(docs/ai-kikakusho.md), 이 화면은 로그인 · 보내기 · 그리기만 해요.
 // 로그인(ID 토큰)은 이 탭에서만 기억해요. 결과(기획서)는 브라우저에 저장하지 않아요.
 // 대상인 기획서는 먼저 확인 화면(「企画書ができました」)에서 읽고, 「この内容で応募する」를 눌러야 응모가 돼요(서버가 그때 남겨요). 「ひとことを書き直す」면 쓰는 칸으로 돌아가요.
+// 확인 화면에서는 칸마다 「直す」로 AI 의 글을 직접 고칠 수 있어요(한 칸 3000자까지 — AI 를 다시 부르지 않아요). 고친 칸만 서버에 보내요.
 // 응모를 마치면(대상 · 기록됨 · 응모 기간 안) 「応募完了！」 화면 → 「完了」 단추로 홈. 확인 메시지(시각 · 한마디 · ③)는 이 기기의 「メッセージ」에 남겨요(lib/questNotices.ts).
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   HITOKOTO_MAX,
+  KIKAKUSHO_EDIT_MAX,
   KIKAKUSHO_FALLBACK_THEME,
   KIKAKUSHO_FIELD_KEYS,
   KIKAKUSHO_FIELD_LABEL_KEYS,
   KIKAKUSHO_RESULT_KEYS,
   KIKAKUSHO_STATUS_TIMEOUT_MS,
   KIKAKUSHO_TIMEOUT_MS,
+  checkEdit,
   checkHitokoto,
+  collectEdits,
   confirmKikakusho,
   failureMessage,
   fetchKikakushoStatus,
+  fieldEditText,
+  foldText,
   hitokotoLength,
+  isEditChanged,
   requestKikakusho,
+  reviewMarks,
+  type KikakushoDrafts,
+  type KikakushoFieldKey,
+  type KikakushoFieldView,
   type KikakushoStatus,
   type KikakushoView,
 } from "@sdgs-compass/core/kikakusho";
@@ -30,6 +41,7 @@ import type { TFunction } from "@sdgs-compass/core/messages";
 import { QUEST_EVENT, eventPhase } from "@sdgs-compass/core/questEvent";
 import { Banner, Button, ButtonLink, Counter, Field, ScreenHead, Tag } from "@/components/ui";
 import { InAppBrowserNotice } from "@/components/InAppBrowserNotice";
+import { KikakushoFieldText } from "@/components/KikakushoFieldText";
 import { Compass, LoginLoading, WritingDialog } from "@/components/KikakushoLoading";
 import { browserClipboardEnv, copyText } from "@/lib/clipboard";
 import { browserSessionStorage, clearLogin, decodeIdToken, isFresh, loadGoogleIdentity, loadLogin, saveLogin, type GoogleLogin } from "@/lib/googleLogin";
@@ -43,17 +55,22 @@ import { useReducedMotion } from "@/lib/useReducedMotion";
 
 /**
  * loading 의 finished = 답이 와서 「完了！」를 잠깐 보여 주는 중.
- * review = 대상인 기획서를 응모 전에 확인하는 중 (confirming = 「この内容で応募する」를 보내는 중, error = 확정에 실패한 안내).
+ * review = 대상인 기획서를 응모 전에 확인하는 중 (drafts = 「直す」로 연 칸의 글, confirming = 「この内容で応募する」를 보내는 중, error = 확정에 실패한 안내).
  * done 의 submittedAt = 응모를 마쳤으면 그 시각(ISO) → 「応募完了！」 화면
  */
 type Phase =
   | { kind: "idle" }
   | { kind: "loading"; finished: boolean }
-  | { kind: "review"; view: KikakushoView; confirming: boolean; error: string | null }
+  | { kind: "review"; view: KikakushoView; drafts: KikakushoDrafts; confirming: boolean; error: string | null }
   | { kind: "done"; view: KikakushoView; submittedAt: string | null }
   | { kind: "error"; text: string };
 /** 「この内容で応募する」는 AI 를 부르지 않아서 짧게 기다려요 */
 const CONFIRM_TIMEOUT_MS = 30_000;
+
+/** 쓰는 칸의 높이(줄 수): 글이 길어지면 10줄까지 늘고, 그보다 길면 칸 안에서 스크롤해요 */
+function textareaRows(length: number): number {
+  return Math.min(10, Math.max(4, Math.ceil(length / 20) + 1));
+}
 type Notice = { tone: "success" | "danger"; text: string } | null;
 /** idle = 아직 준비 중 (스크립트를 불러오는 중) */
 type GisState = "idle" | "ready" | "failed";
@@ -120,24 +137,19 @@ function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view
       </div>
       {hideRecorded ? null : <RecordedNote recorded={view.recorded} t={t} />}
       <dl className="kv kv--stack kikakusho-fields">
-        {KIKAKUSHO_FIELD_KEYS.map((key) => {
-          const field = view.fields[key];
-          return (
-            <Fragment key={key}>
-              <dt>{t(KIKAKUSHO_FIELD_LABEL_KEYS[key])}</dt>
-              {/* AI 가 쓴 글은 일본어예요: 한국어 화면에서도 일본어 줄바꿈 · 읽기로 */}
-              <dd lang="ja">
-                {field.text}
-                {field.added.map((sentence, index) => (
-                  <span key={`${index}-${sentence}`} className="kikakusho-added">
-                    {sentence}
-                    <span className="tag tag--warning">{t("kikakusho.added")}</span>
-                  </span>
-                ))}
-              </dd>
-            </Fragment>
-          );
-        })}
+        {KIKAKUSHO_FIELD_KEYS.map((key) => (
+          <Fragment key={key}>
+            <dt className="kikakusho-field__label">
+              {t(KIKAKUSHO_FIELD_LABEL_KEYS[key])}
+              {/* 확인 화면에서 직접 고쳐서 응모한 칸 */}
+              {view.edited.includes(key) ? <Tag tone="success">{t("kikakusho.edited")}</Tag> : null}
+            </dt>
+            {/* AI 가 쓴 글은 일본어예요: 한국어 화면에서도 일본어 줄바꿈 · 읽기로 */}
+            <dd lang="ja">
+              <KikakushoFieldText field={view.fields[key]} addedLabel={t("kikakusho.added")} />
+            </dd>
+          </Fragment>
+        ))}
       </dl>
       {view.hasAdded ? <p className="small muted">{t("kikakusho.addedNote")}</p> : null}
       {view.needsCheck ? <Banner tone="warning">{t("kikakusho.needsCheck")}</Banner> : null}
@@ -155,22 +167,118 @@ function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view
   );
 }
 
-/** 응모 전의 확인 화면: 「企画書ができました」 → 내 한마디 → 기획서 → 「この内容で応募する」 · 「ひとことを書き直す」 */
+/** 확인 화면의 한 칸: 처음에는 AI 의 글 + 「直す」. 누르면 그 자리에서 고치는 칸(글자 수 · 「AIの案に戻す」)이 돼요 */
+function ReviewField({
+  fieldKey,
+  field,
+  draft,
+  editMax,
+  disabled,
+  onEdit,
+  onDraft,
+  onRevert,
+  t,
+}: {
+  fieldKey: KikakushoFieldKey;
+  field: KikakushoFieldView;
+  draft: string | undefined;
+  /** 칸을 고칠 수 없는 (옛) 서버면 null → 「直す」를 보이지 않아요 */
+  editMax: number | null;
+  disabled: boolean;
+  onEdit: (key: KikakushoFieldKey) => void;
+  onDraft: (key: KikakushoFieldKey, value: string) => void;
+  onRevert: (key: KikakushoFieldKey) => void;
+  t: TFunction;
+}) {
+  const label = t(KIKAKUSHO_FIELD_LABEL_KEYS[fieldKey]);
+  const open = draft !== undefined;
+  const length = open ? foldText(draft).length : 0;
+  const max = editMax ?? KIKAKUSHO_EDIT_MAX;
+  return (
+    <>
+      <dt className="review-field__head">
+        <span className="kikakusho-field__label">
+          {label}
+          {isEditChanged(field, draft) ? <Tag tone="success">{t("kikakusho.review.changed")}</Tag> : null}
+        </span>
+        {editMax === null ? null : open ? (
+          <button
+            type="button"
+            id={`review-btn-${fieldKey}`}
+            className="review-field__btn"
+            onClick={() => onRevert(fieldKey)}
+            disabled={disabled}
+            aria-label={t("kikakusho.review.revertAria", { field: label })}
+          >
+            {t("kikakusho.review.revert")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            id={`review-btn-${fieldKey}`}
+            className="review-field__btn"
+            onClick={() => onEdit(fieldKey)}
+            disabled={disabled}
+            aria-label={t("kikakusho.review.editAria", { field: label })}
+            data-testid={`kikakusho-edit-${fieldKey}`}
+          >
+            {t("kikakusho.review.edit")}
+          </button>
+        )}
+      </dt>
+      <dd lang="ja">
+        {open ? (
+          <div className="review-field__edit">
+            <textarea
+              id={`review-edit-${fieldKey}`}
+              className="textarea"
+              value={draft}
+              onChange={(event) => onDraft(fieldKey, event.target.value)}
+              readOnly={disabled}
+              rows={textareaRows(length)}
+              aria-label={label}
+              aria-describedby={`review-count-${fieldKey}`}
+              aria-invalid={length === 0 || length > max ? true : undefined}
+              autoComplete="off"
+            />
+            <span id={`review-count-${fieldKey}`} className="review-field__count">
+              <Counter text={`${length}/${max}`} over={length > max} />
+            </span>
+          </div>
+        ) : (
+          <KikakushoFieldText field={field} addedLabel={t("kikakusho.added")} />
+        )}
+      </dd>
+    </>
+  );
+}
+
+/** 응모 전의 확인 화면: 「企画書ができました」 → 내 한마디 → 기획서(칸마다 「直す」) → 「この内容で応募する」 · 「ひとことを書き直す」 */
 function Review({
   view,
   hitokoto,
+  drafts,
+  editMax,
   confirming,
   error,
   locale,
+  onEdit,
+  onDraft,
+  onRevert,
   onConfirm,
   onRewrite,
   t,
 }: {
   view: KikakushoView;
   hitokoto: string;
+  drafts: KikakushoDrafts;
+  editMax: number | null;
   confirming: boolean;
   error: string | null;
   locale: Locale;
+  onEdit: (key: KikakushoFieldKey) => void;
+  onDraft: (key: KikakushoFieldKey, value: string) => void;
+  onRevert: (key: KikakushoFieldKey) => void;
   onConfirm: () => void;
   onRewrite: () => void;
   t: TFunction;
@@ -178,19 +286,52 @@ function Review({
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   // 화면이 바뀌었으니 맨 위의 제목으로 (읽어 주는 도구도 따라가요)
   useEffect(() => headingRef.current?.focus(), []);
+  const editing = KIKAKUSHO_FIELD_KEYS.some((key) => drafts[key] !== undefined);
+  // 〔要確認〕 · AI 가 보탠 문장의 안내는 지금 보이는 글(고치는 중인 칸은 그 글)로 정해요
+  const marks = reviewMarks(view, drafts);
   return (
     <>
       <section className="card card--pad stack review" aria-labelledby="review-title" data-testid="kikakusho-review">
         <h2 id="review-title" ref={headingRef} tabIndex={-1} className="section__title focus-target">
           {t("kikakusho.review.title")}
         </h2>
-        <Banner tone="info">{t("kikakusho.review.lead")}</Banner>
+        <Banner tone="info">{t(editMax === null ? "kikakusho.review.lead" : "kikakusho.review.leadEdit")}</Banner>
         <div className="review__hitokoto">
           <p className="small muted strong">{t("kikakusho.inputLabel")}</p>
           <p lang="ja">{hitokoto}</p>
         </div>
       </section>
-      <KikakushoResult view={view} showLangNote={locale === "ko"} hideRecorded t={t} />
+      <section className="card card--pad stack" aria-labelledby="kikakusho-result-title">
+        <div className="row row--between">
+          <h2 id="kikakusho-result-title" className="section__title">
+            {t("kikakusho.resultTitle")}
+          </h2>
+          <Tag tone="info">{t("kikakusho.badge")}</Tag>
+        </div>
+        <dl className="kv kv--stack kikakusho-fields">
+          {KIKAKUSHO_FIELD_KEYS.map((key) => (
+            <ReviewField
+              key={key}
+              fieldKey={key}
+              field={view.fields[key]}
+              draft={drafts[key]}
+              editMax={editMax}
+              disabled={confirming}
+              onEdit={onEdit}
+              onDraft={onDraft}
+              onRevert={onRevert}
+              t={t}
+            />
+          ))}
+        </dl>
+        {editing ? <p className="small muted">{t("kikakusho.review.editHint", { max: editMax ?? KIKAKUSHO_EDIT_MAX })}</p> : null}
+        {marks.hasAdded ? <p className="small muted">{t("kikakusho.addedNote")}</p> : null}
+        {marks.needsCheck ? <Banner tone="warning">{t("kikakusho.needsCheck")}</Banner> : null}
+        {view.masked ? <Banner tone="info">{t("kikakusho.masked")}</Banner> : null}
+        <Questions questions={view.questions} t={t} />
+        <p className="small muted">{t("kikakusho.resultNote")}</p>
+        {locale === "ko" ? <p className="small muted">{t("kikakusho.resultLangNote")}</p> : null}
+      </section>
       <div className="stack stack--sm review__actions">
         <div aria-live="polite">{error ? <Banner tone="danger">{error}</Banner> : null}</div>
         <Button block onClick={onConfirm} disabled={confirming} aria-busy={confirming || undefined} data-testid="kikakusho-confirm">
@@ -258,6 +399,8 @@ export function KikakushoScreen() {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   /** 「ひとことを書き直す」로 돌아왔으면 쓰는 칸에 바로 커서를 둬요 */
   const focusInputRef = useRef(false);
+  /** 확인 화면에서 다음에 그린 뒤 커서를 둘 곳 (연 칸 · 되돌린 칸의 「直す」 · 틀린 칸)의 id */
+  const focusIdRef = useRef<string | null>(null);
   const googleButtonRef = useRef<HTMLDivElement | null>(null);
 
   // 버튼을 쓸 수 있는지 · 테마 · Google 클라이언트 ID 를 물어봐요
@@ -285,6 +428,14 @@ export function KikakushoScreen() {
     },
     [],
   );
+
+  // 확인 화면: 「直す」를 누르면 그 칸으로, 「AIの案に戻す」면 그 칸의 「直す」로 (읽어 주는 도구도 따라가요)
+  useEffect(() => {
+    const id = focusIdRef.current;
+    if (id === null) return;
+    focusIdRef.current = null;
+    document.getElementById(id)?.focus();
+  });
 
   // 결과 · 오류가 나오면 그곳으로 (읽어 주는 도구도 따라가요). 다시 쓰러 돌아왔으면 쓰는 칸으로
   useEffect(() => {
@@ -348,6 +499,8 @@ export function KikakushoScreen() {
   };
 
   const max = status?.maxLength ?? HITOKOTO_MAX;
+  /** 확인 화면에서 한 칸의 최대 글자 수. 칸을 고칠 수 없는 (옛) 서버면 null */
+  const editMax = status?.editMaxLength ?? null;
   const length = hitokotoLength(hitokoto);
   const off = status?.enabled === false;
   const unreachable = statusLoaded && status === null;
@@ -397,7 +550,7 @@ export function KikakushoScreen() {
       if (!reduced) await sleep(FINISH_MS);
       if (requestRef.current !== controller) return;
       requestRef.current = null;
-      setPhase(review ? { kind: "review", view, confirming: false, error: null } : { kind: "done", view, submittedAt });
+      setPhase(review ? { kind: "review", view, drafts: {}, confirming: false, error: null } : { kind: "done", view, submittedAt });
       return;
     }
     requestRef.current = null;
@@ -406,27 +559,58 @@ export function KikakushoScreen() {
     setPhase({ kind: "error", text: t(message.key, message.params) });
   };
 
-  // 「この内容で応募する」: 확인한 초안을 응모로 남겨요 (AI 는 다시 부르지 않아요)
+  // 「直す」: 그 칸을 AI 의 글(표시 포함)로 채운 고치는 칸으로 열어요
+  const editField = (key: KikakushoFieldKey) => {
+    if (phase.kind !== "review" || phase.confirming || phase.drafts[key] !== undefined) return;
+    focusIdRef.current = `review-edit-${key}`;
+    setPhase({ ...phase, drafts: { ...phase.drafts, [key]: fieldEditText(phase.view.fields[key]) }, error: null });
+  };
+  const draftField = (key: KikakushoFieldKey, value: string) => {
+    if (phase.kind !== "review" || phase.confirming) return;
+    setPhase({ ...phase, drafts: { ...phase.drafts, [key]: value } });
+  };
+  // 「AIの案に戻す」: 고친 글을 버리고 AI 의 글로
+  const revertField = (key: KikakushoFieldKey) => {
+    if (phase.kind !== "review" || phase.confirming) return;
+    const drafts: Partial<Record<KikakushoFieldKey, string>> = { ...phase.drafts };
+    delete drafts[key];
+    focusIdRef.current = `review-btn-${key}`;
+    setPhase({ ...phase, drafts, error: null });
+  };
+
+  // 「この内容で応募する」: 확인한 초안을 응모로 남겨요 (AI 는 다시 부르지 않아요). 고친 칸이 있으면 그 칸만 같이 보내요
   const confirm = async () => {
     if (phase.kind !== "review" || phase.confirming || !login) return;
-    const { view } = phase;
+    const { view, drafts } = phase;
     if (view.draftId === null) return;
+    // 연 칸이 비었거나 너무 길면 보내지 않고 그 칸으로
+    const limit = editMax ?? KIKAKUSHO_EDIT_MAX;
+    for (const key of KIKAKUSHO_FIELD_KEYS) {
+      const draft = drafts[key];
+      const problem = draft === undefined ? null : checkEdit(draft, limit);
+      if (problem === null) continue;
+      focusIdRef.current = `review-edit-${key}`;
+      setPhase({ ...phase, error: problem === "empty" ? t("kikakusho.review.editEmpty") : t("kikakusho.review.editTooLong", { max: limit }) });
+      return;
+    }
     // 로그인이 곧 만료되면 먼저 다시 로그인해요 (쓰는 칸으로 돌아가요. 한마디는 그대로예요)
     if (!isFresh(login.profile, Date.now())) {
       logout();
       setPhase({ kind: "error", text: t("kikakusho.error.login") });
       return;
     }
-    setPhase({ kind: "review", view, confirming: true, error: null });
+    const edits = editMax === null ? {} : collectEdits(view, drafts);
+    setPhase({ kind: "review", view, drafts, confirming: true, error: null });
     const controller = new AbortController();
     requestRef.current = controller;
     const timer = setTimeout(() => controller.abort(), CONFIRM_TIMEOUT_MS);
-    const outcome = await confirmKikakusho(webApiBaseUrl(), view.draftId, login.token, fetchWithSignal(controller.signal));
+    const outcome = await confirmKikakusho(webApiBaseUrl(), view, login.token, fetchWithSignal(controller.signal), edits);
     clearTimeout(timer);
     if (requestRef.current !== controller) return;
     requestRef.current = null;
     if (outcome.ok) {
-      const recordedView: KikakushoView = { ...view, recorded: true, draftId: null };
+      // 서버가 돌려준 응모된 기획서 (고친 칸 · 복사용 글)
+      const recordedView = outcome.value;
       setPhase({ kind: "done", view: recordedView, submittedAt: finishSubmission(recordedView, hitokoto) });
       return;
     }
@@ -439,8 +623,8 @@ export function KikakushoScreen() {
       // 초안이 없어졌어요 → 쓰는 칸으로 (한마디는 그대로라 「企画書にする」만 다시 누르면 돼요)
       setPhase({ kind: "error", text });
     } else {
-      // 남기지 못했거나 닿지 않았어요 → 같은 화면에서 다시 누를 수 있어요
-      setPhase({ kind: "review", view, confirming: false, error: text });
+      // 남기지 못했거나 · 닿지 않았거나 · 고친 칸을 받지 않았어요 → 같은 화면에서 (고친 글은 그대로) 다시 누를 수 있어요
+      setPhase({ kind: "review", view, drafts, confirming: false, error: text });
     }
   };
 
@@ -462,9 +646,14 @@ export function KikakushoScreen() {
         <Review
           view={phase.view}
           hitokoto={phase.view.hitokoto || hitokoto.trim()}
+          drafts={phase.drafts}
+          editMax={editMax}
           confirming={phase.confirming}
           error={phase.error}
           locale={locale}
+          onEdit={editField}
+          onDraft={draftField}
+          onRevert={revertField}
           onConfirm={() => void confirm()}
           onRewrite={rewrite}
           t={t}
@@ -510,6 +699,7 @@ export function KikakushoScreen() {
               onChange={(event) => setHitokoto(event.target.value)}
               placeholder={t("kikakusho.placeholder")}
               readOnly={loading}
+              rows={textareaRows(length)}
               autoComplete="off"
             />
           )}

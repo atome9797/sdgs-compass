@@ -48,6 +48,22 @@ export const kikakusho = {
     ja: "まだ応募は終わっていません。内容を確かめて、よければ下の「この内容で応募する」を押してください。",
     ko: "아직 응모가 끝나지 않았어요. 내용을 확인하고, 괜찮으면 아래의 「이 내용으로 응모하기」를 눌러 주세요.",
   },
+  // 칸을 고칠 수 있는 서버일 때의 안내 (2026-12-02 — 마음에 들지 않으면 AI 를 다시 부르지 않고 직접 고쳐요)
+  "kikakusho.review.leadEdit": {
+    ja: "まだ応募は終わっていません。内容を確かめて、直したいところは「直す」で書きかえてから、下の「この内容で応募する」を押してください。",
+    ko: "아직 응모가 끝나지 않았어요. 내용을 확인하고, 고치고 싶은 곳은 「고치기」로 바꾼 뒤 아래의 「이 내용으로 응모하기」를 눌러 주세요.",
+  },
+  "kikakusho.review.edit": { ja: "直す", ko: "고치기" },
+  "kikakusho.review.editAria": { ja: "「{field}」を直す", ko: "「{field}」 고치기" },
+  "kikakusho.review.revert": { ja: "AIの案に戻す", ko: "AI 의 안으로 되돌리기" },
+  "kikakusho.review.revertAria": { ja: "「{field}」をAIの案に戻す", ko: "「{field}」을(를) AI 의 안으로 되돌리기" },
+  "kikakusho.review.changed": { ja: "直した", ko: "고침" },
+  "kikakusho.review.editHint": {
+    ja: "自由に書きかえられます（1つの欄{max}字まで）。AIが足した文をそのまま使うときは、「（AIが足した案）」の印を消さずに残してください。",
+    ko: "자유롭게 바꿀 수 있어요 (한 칸에 {max}자까지). AI 가 보탠 문장을 그대로 쓸 때는 문장 끝의 「AI 가 보탠 안」 표시를 지우지 말고 남겨 주세요.",
+  },
+  "kikakusho.review.editEmpty": { ja: "空の欄があります。書きこむか、「AIの案に戻す」を押してください。", ko: "빈 칸이 있어요. 내용을 쓰거나 「AI 의 안으로 되돌리기」를 눌러 주세요." },
+  "kikakusho.review.editTooLong": { ja: "{max}字をこえている欄があります。短くしてください。", ko: "{max}자를 넘는 칸이 있어요. 줄여 주세요." },
   "kikakusho.review.confirm": { ja: "この内容で応募する", ko: "이 내용으로 응모하기" },
   "kikakusho.review.confirming": { ja: "応募しています…", ko: "응모하고 있어요…" },
   "kikakusho.review.rewrite": { ja: "ひとことを書き直す", ko: "한마디 다시 쓰기" },
@@ -87,6 +103,8 @@ export const kikakusho = {
   "kikakusho.field.metric": { ja: "⑥ うまくいったと言える数字", ko: "⑥ 잘됐다고 말할 수 있는 숫자" },
 
   "kikakusho.added": { ja: "AIが足した案", ko: "AI 가 보탠 안" },
+  // 확인 화면에서 본인이 고쳐서 응모한 칸
+  "kikakusho.edited": { ja: "自分で直した", ko: "직접 고침" },
   "kikakusho.addedNote": { ja: "「AIが足した案」が付いた文は、AIが足した案です。ちがうと思ったら、自由に直してください。", ko: "「AI 가 보탠 안」이 붙은 문장은 AI 가 보탠 안이에요. 다르다고 생각하면 자유롭게 고쳐 주세요." },
   "kikakusho.needsCheck": { ja: "〔要確認〕の所は、自分で確かめて書き直すか、消してください。", ko: "〔要確認〕 부분은 직접 확인해서 고쳐 쓰거나 지워 주세요." },
   "kikakusho.masked": { ja: "連絡先のように見える部分は、AIに送る前に伏せました。", ko: "연락처처럼 보이는 부분은 AI 에 보내기 전에 가렸어요." },
@@ -125,6 +143,10 @@ export const kikakusho = {
   "kikakusho.error.expired": {
     ja: "時間がたったため、この企画書では応募できませんでした。お手数ですが、もう一度「企画書にする」を押してください。",
     ko: "시간이 지나서 이 기획서로는 응모하지 못했어요. 번거롭지만 다시 「기획서로 만들기」를 눌러 주세요.",
+  },
+  "kikakusho.error.edit": {
+    ja: "直した内容を受け付けられませんでした。空の欄や、{max}字をこえる欄がないか確かめてください。",
+    ko: "고친 내용을 받지 못했어요. 빈 칸이나 {max}자를 넘는 칸이 없는지 확인해 주세요.",
   },
   "kikakusho.error.save": {
     ja: "応募を記録できませんでした。少し待ってから、もう一度「この内容で応募する」を押してください。",

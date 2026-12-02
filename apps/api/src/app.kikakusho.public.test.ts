@@ -4,7 +4,8 @@ import type { PublicLimits } from "./kikakusho/config";
 import { DRAFT_TTL_MS, type DraftStore, createDraftStore } from "./kikakusho/drafts";
 import { type KikakushoModel, KikakushoUpstreamError, type ModelResult } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier } from "./kikakusho/googleAuth";
-import { EXAMPLE_NO_METHOD, EXAMPLE_OK, SELF_AI_NOTE } from "./kikakusho/rules";
+import { MAX_EDIT_LENGTH } from "./kikakusho/edits";
+import { AI_ADDED_MARK, EXAMPLE_NO_METHOD, EXAMPLE_OK, SELF_AI_NOTE, SELF_EDITED_NOTE } from "./kikakusho/rules";
 import { createMemoryEntryStore } from "./questEntries";
 import { createMemoryRepo } from "./repo";
 
@@ -84,13 +85,13 @@ async function errorOf(res: Response) {
 }
 
 describe("GET /v1/kikakusho", () => {
-  it("켜져 있으면 테마 · 글자 수 · Google 로그인의 클라이언트 ID, 꺼져 있으면 enabled: false", async () => {
+  it("켜져 있으면 테마 · 글자 수(한마디 · 고치는 칸) · Google 로그인의 클라이언트 ID, 꺼져 있으면 enabled: false", async () => {
     const on = await setup().app.request(PUBLIC_KIKAKUSHO_PATH);
     expect(on.status).toBe(200);
-    expect(await on.json()).toEqual({ enabled: true, theme: THEME, maxLength: 300, login: "google", googleClientId: CLIENT_ID });
+    expect(await on.json()).toEqual({ enabled: true, theme: THEME, maxLength: 3000, editMaxLength: 3000, login: "google", googleClientId: CLIENT_ID });
 
     const off = await setup({ configured: false }).app.request(PUBLIC_KIKAKUSHO_PATH);
-    expect(await off.json()).toEqual({ enabled: false, theme: null, maxLength: 300, login: "google", googleClientId: null });
+    expect(await off.json()).toEqual({ enabled: false, theme: null, maxLength: 3000, editMaxLength: 3000, login: "google", googleClientId: null });
   });
 });
 
@@ -152,11 +153,20 @@ describe("POST /v1/kikakusho (웹의 버튼, Google 로그인)", () => {
     expect((await post(app, [HITOKOTO])).status).toBe(400);
     expect((await post(app, {})).status).toBe(400);
     expect((await post(app, { hitokoto: "   " })).status).toBe(400);
-    expect((await post(app, { hitokoto: "あ".repeat(301) })).status).toBe(400);
+    expect((await post(app, { hitokoto: "あ".repeat(3001) })).status).toBe(400);
     expect((await post(app, { hitokoto: "あ".repeat(MAX_PUBLIC_KIKAKUSHO_BODY_BYTES) })).status).toBe(413);
     expect(prompts).toHaveLength(0);
     expect(store.entries).toHaveLength(0);
     expect((await post(app, { hitokoto: HITOKOTO })).status).toBe(200);
+  });
+
+  it("한마디는 3000자까지 받아요 (줄바꿈 · 빈칸은 접어서 세요)", async () => {
+    const { app, prompts, store } = setup();
+    const long = `${"あ".repeat(1500)}\n\n   ${"い".repeat(1499)}`;
+    const res = await post(app, { hitokoto: long });
+    expect(res.status).toBe(200);
+    expect(prompts[0].user).toContain(`${"あ".repeat(1500)} ${"い".repeat(1499)}`);
+    expect(store.entries[0].hitokoto).toHaveLength(3000);
   });
 
   it("같은 사람은 한 시간에 정한 횟수까지 (429 · scope user · Retry-After). 다른 사람은 따로 세요", async () => {
@@ -322,7 +332,7 @@ describe("확인 화면: preview → POST /v1/kikakusho/confirm (「この内容
 
     const done = await confirm(app, { draftId: body.draft?.id });
     expect(done.status).toBe(200);
-    expect(await done.json()).toEqual({ recorded: true });
+    expect(await done.json()).toMatchObject({ recorded: true, edited: [], kikakusho: { eligibility: "ok" }, plainText: body.plainText });
     expect(store.entries).toHaveLength(1);
     expect(store.entries[0]).toMatchObject({ entrant: USERS["token-a"], theme: THEME, hitokoto: body.hitokoto, plainText: body.plainText });
     expect(store.entries[0].kikakusho.eligibility).toBe("ok");
@@ -422,6 +432,90 @@ describe("확인 화면: preview → POST /v1/kikakusho/confirm (「この内容
   });
 });
 
+describe("확인 화면에서 고친 칸 (confirm 의 fields)", () => {
+  type ConfirmBody = {
+    recorded: boolean;
+    edited: string[];
+    kikakusho: { eligibility: string; fields: Record<string, { text: string; added: string }>; warnings: string[] };
+    plainText: string | null;
+  };
+  const SIX = ["who", "problem", "summary", "action", "firstStep", "metric"] as const;
+  async function draftOf(app: App) {
+    return ((await (await post(app, { hitokoto: HITOKOTO, preview: true })).json()) as PreviewBody).draft?.id;
+  }
+
+  it("고친 칸만 바꿔서 남겨요: 고친 칸은 본인의 글(added 없음), 고치기 전의 AI 의 칸은 기록에만, 복사용 글의 마지막 한 줄은 「本人が直したもの」", async () => {
+    const { app, store, logs } = setup();
+    const id = await draftOf(app);
+    const action = "注文のときに\n「小・中・大」を選べるようにする。小は30円引き。";
+    const res = await confirm(app, { draftId: id, fields: { action, summary: "量を選べるようにして、食べ残しを減らす。" } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ConfirmBody;
+    expect(body.edited).toEqual(["summary", "action"]);
+    expect(body.kikakusho.fields.action).toEqual({ text: "注文のときに 「小・中・大」を選べるようにする。小は30円引き。", added: "" });
+    expect(body.kikakusho.fields.who).toEqual(EXAMPLE_OK.who);
+    expect(body.plainText).toContain("小は30円引き。");
+    expect(body.plainText).not.toContain("小は少し安くする");
+    expect(body.plainText?.endsWith(SELF_EDITED_NOTE)).toBe(true);
+    // 응모자에게 보내는 답에는 고치기 전의 글이 없어요
+    expect(JSON.stringify(body)).not.toContain("original");
+
+    expect(store.entries).toHaveLength(1);
+    const saved = store.entries[0];
+    expect(saved.plainText).toBe(body.plainText);
+    expect(saved.kikakusho).toMatchObject({ edited: ["summary", "action"], original: { action: EXAMPLE_OK.action, summary: EXAMPLE_OK.summary } });
+    // 기록에는 고친 칸의 수만 (글은 남기지 않아요)
+    expect(logs.find((log) => log.msg === "kikakusho_confirm")).toMatchObject({ result: "recorded", edited: 2 });
+    expect(JSON.stringify(logs)).not.toContain("30円引き");
+  });
+
+  it("AI 의 글 그대로 보내면 고치지 않은 것 (마지막 한 줄도 그대로)", async () => {
+    const { app, store } = setup();
+    const id = await draftOf(app);
+    const same = `${EXAMPLE_OK.action.text}小は少し安くする${AI_ADDED_MARK}。`;
+    const body = (await (await confirm(app, { draftId: id, fields: { action: same } })).json()) as ConfirmBody;
+    expect(body.edited).toEqual([]);
+    expect(body.kikakusho.fields.action).toEqual(EXAMPLE_OK.action);
+    expect(body.plainText?.endsWith(SELF_AI_NOTE)).toBe(true);
+    expect(store.entries[0].kikakusho).not.toHaveProperty("edited");
+  });
+
+  it(`고친 칸이 틀리면 400 invalid_edit 이고 초안은 그대로 (비었음 · ${MAX_EDIT_LENGTH}자 넘음 · 없는 칸 · 글이 아님)`, async () => {
+    const { app, store } = setup();
+    const id = await draftOf(app);
+    for (const fields of [{ who: "  " }, { who: "あ".repeat(MAX_EDIT_LENGTH + 1) }, { name: "x" }, { who: 1 }, "who", ["who"]]) {
+      const res = await confirm(app, { draftId: id, fields });
+      expect(res.status).toBe(400);
+      expect((await errorOf(res)).code).toBe("invalid_edit");
+    }
+    expect(store.entries).toHaveLength(0);
+    // 6칸을 모두 3000자로 고쳐도 받아요 (본문 한도 안)
+    const full = Object.fromEntries(SIX.map((key) => [key, "あ".repeat(MAX_EDIT_LENGTH)]));
+    const res = await confirm(app, { draftId: id, fields: full });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ConfirmBody;
+    expect(body.edited).toEqual([...SIX]);
+    expect(body.kikakusho.warnings).toContain("too_long");
+  });
+
+  it("연락처처럼 보이는 것은 가려요", async () => {
+    const { app, store } = setup();
+    const id = await draftOf(app);
+    const body = (await (await confirm(app, { draftId: id, fields: { who: "連絡は test@example.com まで" } })).json()) as ConfirmBody;
+    expect(body.kikakusho.fields.who.text).toBe("連絡は 〔メール〕 まで");
+    expect(body.kikakusho.warnings).toContain("personal_info_masked");
+    expect(JSON.stringify(store.entries[0].kikakusho.fields)).not.toContain("test@example.com");
+  });
+
+  it("남기지 못하면 503 이고 초안은 그대로라, 같은 고친 칸으로 다시 누를 수 있어요", async () => {
+    const drafts = createDraftStore(Date.now);
+    const { app } = setup({ failingStore: true, drafts });
+    const id = await draftOf(app);
+    expect((await confirm(app, { draftId: id, fields: { metric: "重さ" } })).status).toBe(503);
+    expect(drafts.size).toBe(1);
+  });
+});
+
 describe("웹(packages/core)과 서버의 약속이 같아요", () => {
   it("주소 · 6칸 · 글자 수 · 테마 · 칸 이름", async () => {
     const core = await import("@sdgs-compass/core/kikakusho");
@@ -432,6 +526,8 @@ describe("웹(packages/core)과 서버의 약속이 같아요", () => {
     expect([...core.KIKAKUSHO_FIELD_KEYS]).toEqual([...rules.FIELD_KEYS]);
     expect([...core.KIKAKUSHO_ELIGIBILITIES]).toEqual([...rules.ELIGIBILITIES]);
     expect(core.HITOKOTO_MAX).toBe(rules.MAX_HITOKOTO_LENGTH);
+    expect(core.KIKAKUSHO_EDIT_MAX).toBe(MAX_EDIT_LENGTH);
+    expect(core.KIKAKUSHO_ADDED_MARK).toBe(rules.AI_ADDED_MARK);
     expect(core.KIKAKUSHO_FALLBACK_THEME).toBe(rules.DEFAULT_THEME);
     for (const key of rules.FIELD_KEYS) expect(MESSAGES[core.KIKAKUSHO_FIELD_LABEL_KEYS[key]].ja).toBe(rules.FIELD_LABELS[key]);
   });

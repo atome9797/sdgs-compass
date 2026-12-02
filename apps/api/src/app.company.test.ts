@@ -1,6 +1,7 @@
 // 기업용 화면의 주소(GET /v1/company/kikakusho, /:id): 접속 코드 · 틀린 횟수 제한 · 이름 · 메일 없음 · CORS (메모리 저장소)
 import { describe, expect, it } from "vitest";
 import { COMPANY_KIKAKUSHO_PATH, COMPANY_MAX_FAILURES, createApp } from "./app";
+import { applyEdits } from "./kikakusho/edits";
 import { normalizeKikakusho } from "./kikakusho/normalize";
 import { EXAMPLE_OK } from "./kikakusho/rules";
 import { createMemoryRepo } from "./repo";
@@ -17,7 +18,8 @@ function setup(options: { configured?: boolean; now?: () => number } = {}) {
   const store = createMemoryResearchStore();
   store.entries.push(
     { id: ID_A, entrantId: "abcdef12-entrant", createdAt: new Date("2026-11-30T01:00:00Z"), theme: "テーマ", hitokoto: "ひとことA", kikakusho: OK },
-    { id: ID_B, entrantId: "fedcba98-entrant", createdAt: new Date("2026-11-30T02:00:00Z"), theme: "テーマ", hitokoto: "ひとことB", kikakusho: OK },
+    // B 는 응모자가 확인 화면에서 ④ 를 직접 고친 기획서
+    { id: ID_B, entrantId: "fedcba98-entrant", createdAt: new Date("2026-11-30T02:00:00Z"), theme: "テーマ", hitokoto: "ひとことB", kikakusho: applyEdits(OK, { action: "量を選べるようにする。" }).kikakusho },
   );
   store.rows.set(ID_A, {
     status: "done",
@@ -65,6 +67,13 @@ describe("GET /v1/company/kikakusho", () => {
       fields: { summary: OK.fields.summary },
       research: { status: "done", strength: "strong", report: "根拠の強さ：強い\n## 要点\n- ある[1]", sources: [{ n: 1, url: "https://www.env.go.jp/a", title: "環境省" }], searches: 4 },
     });
+
+    // 응모자가 직접 고친 칸은 edited 로 알려요. 고치기 전의 AI 의 글(original)은 보내지 않아요
+    const editedDetail = (await (await get(app, `${COMPANY_KIKAKUSHO_PATH}/${ID_B}`)).json()) as { edited: string[]; fields: Record<string, unknown> };
+    expect(editedDetail.edited).toEqual(["action"]);
+    expect(editedDetail.fields.action).toEqual({ text: "量を選べるようにする。", added: "" });
+    expect(JSON.stringify(editedDetail)).not.toContain("original");
+    expect(((await (await get(app, `${COMPANY_KIKAKUSHO_PATH}/${ID_A}`)).json()) as { edited: string[] }).edited).toEqual([]);
   });
 
   it("쪽 나누기 (limit · offset) 와 틀린 값", async () => {

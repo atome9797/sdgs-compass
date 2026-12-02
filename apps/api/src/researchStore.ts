@@ -5,6 +5,7 @@
 // - 서버의 DB 세션은 읽기 전용이라, 쓸 때만 BEGIN READ WRITE 로 트랜잭션을 열어요. 값은 모두 자리표($1 …)로 넘겨요
 // - 기업에게는 이름 · 메일을 보내지 않아요: 응모자는 「md5(entrant_id) 의 앞 6자리」 표시로만 구별해요
 // - 운영팀이 뺀 것(status = 'hidden', 시험 응모 등)은 조사하지 않고, 기업용 화면에도 보이지 않아요
+import { editedKeysOf } from "./kikakusho/edits";
 import type { Kikakusho } from "./kikakusho/normalize";
 import { RESEARCH_STRENGTHS, type ResearchSource, type ResearchStrength } from "./kikakusho/research";
 import { FIELD_KEYS, type FieldKey } from "./kikakusho/rules";
@@ -81,6 +82,8 @@ export interface CompanyEntryDetail {
   readonly theme: string;
   readonly hitokoto: string;
   readonly fields: Readonly<Record<FieldKey, { readonly text: string; readonly added: string }>>;
+  /** 응모자가 확인 화면에서 직접 고친 칸 (kikakusho/edits.ts). 고치기 전의 AI 의 글(original)은 보내지 않아요 */
+  readonly edited: readonly FieldKey[];
   readonly research: {
     readonly status: ResearchStatus;
     readonly strength: ResearchStrength | null;
@@ -363,6 +366,7 @@ export function createPgResearchStore(pool: QueryPool): ResearchStore & CompanyR
         theme: String(row.theme),
         hitokoto: String(row.hitokoto),
         fields: fieldsOf(row.kikakusho),
+        edited: editedKeysOf(row.kikakusho),
         research: {
           status,
           strength: strengthOf(row.strength),
@@ -505,6 +509,7 @@ export function createMemoryResearchStore(options: { now?: () => number; failing
         theme: e.theme,
         hitokoto: e.hitokoto,
         fields: fieldsOf(e.kikakusho),
+        edited: editedKeysOf(e.kikakusho),
         research: {
           status,
           strength: row?.done?.strength ?? null,

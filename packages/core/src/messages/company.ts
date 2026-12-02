@@ -27,6 +27,9 @@ export const company = {
   "company.hitokotoLabel": { ja: "ひとこと", ko: "한마디" },
   "company.kikakushoTitle": { ja: "企画書", ko: "기획서" },
   "company.addedNote": { ja: "「AIが足した案」は、応募者ではなくAIが足した文です。", ko: "「AI 가 보탠 안」은 응모자가 아니라 AI 가 보탠 문장이에요." },
+  // 응모자가 확인 화면에서 AI 의 초안을 직접 고친 칸 (2026-12-02 추가)
+  "company.edited": { ja: "本人が直した", ko: "본인이 고침" },
+  "company.editedNote": { ja: "「本人が直した」の欄は、応募者がAIの下書きを自分で書きかえた文です。", ko: "「본인이 고침」 칸은 응모자가 AI 초안을 직접 고쳐 쓴 글이에요." },
   "company.reportTitle": { ja: "根拠レポート", ko: "근거 보고서" },
   "company.reportNote": {
     ja: "AIがウェブ検索で集めた根拠です。数字や事例は、使う前に出典のページで確かめてください。「〔未確認〕」は、根拠が見つからなかったところです。",

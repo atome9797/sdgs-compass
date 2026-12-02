@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { type AdminEntriesReader, MAX_EXPORT_ROWS, buildEntriesTable } from "./adminEntries";
 import type { PublicLimits } from "./kikakusho/config";
+import { DRAFT_ID_PATTERN, type DraftStore, createDraftStore } from "./kikakusho/drafts";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
 import { renderPlainText } from "./kikakusho/render";
@@ -39,6 +40,8 @@ export interface KikakushoPublicDeps {
   readonly entries: EntryStore;
   /** 응모로 남긴 뒤에 불러요 (근거 보고서의 일꾼을 깨워요). 여기서 던져도 응답은 그대로예요 */
   readonly onRecorded?: (entry: { readonly eligibility: Eligibility }) => void;
+  /** 확인 전의 기획서(초안)를 맡아 두는 곳. 없으면 메모리에 만들어요 (시험에서 바꿔 끼워요) */
+  readonly drafts?: DraftStore;
   /** 시험에서 시계를 바꿔 끼워요 */
   readonly now?: () => number;
 }
@@ -84,6 +87,10 @@ export const MAX_KIKAKUSHO_BODY_BYTES = 8 * 1024;
 export const MAX_PUBLIC_KIKAKUSHO_BODY_BYTES = 4 * 1024;
 /** 앱 · 웹의 버튼이 부르는 공개 주소 */
 export const PUBLIC_KIKAKUSHO_PATH = "/v1/kikakusho";
+/** 확인한 기획서(초안)를 응모로 남기는 주소 (웹의 「この内容で応募する」) */
+export const PUBLIC_KIKAKUSHO_CONFIRM_PATH = "/v1/kikakusho/confirm";
+/** 확정 요청의 본문은 초안 번호뿐이에요 */
+export const MAX_CONFIRM_BODY_BYTES = 1024;
 /** 기업용 화면이 부르는 주소 (목록 · /:id 상세) */
 export const COMPANY_KIKAKUSHO_PATH = "/v1/company/kikakusho";
 /** 접속 코드를 틀린 횟수가 15분에 이만큼이면, 그 15분이 끝날 때까지 모두 막아요 (코드를 맞혀 보는 것을 늦춰요) */
@@ -101,7 +108,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-type ErrorCode = "invalid_request" | "not_found" | "unavailable" | "internal" | "unauthorized" | "login_required" | "rate_limited" | "upstream_error";
+type ErrorCode = "invalid_request" | "not_found" | "unavailable" | "internal" | "unauthorized" | "login_required" | "rate_limited" | "upstream_error" | "draft_expired";
 
 /** 공개 주소에서 어느 한도에 걸렸는지 (웹이 알맞은 안내를 골라요) */
 export type LimitScope = "user" | "hourly" | "daily";
@@ -219,13 +226,14 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   // 허용한 주소의 브라우저만 읽을 수 있어요. 목록에 없으면 CORS 머리말을 붙이지 않아요(브라우저가 막아요).
-  // 브라우저에는 읽기(GET)와, 웹의 「企画書にする」 버튼이 부르는 공개 주소의 POST 만 열어요.
+  // 브라우저에는 읽기(GET)와, 웹의 「企画書にする」 · 「この内容で応募する」 버튼이 부르는 공개 주소의 POST 만 열어요.
   // 머리말은 Content-Type 과 Authorization(Google 로그인의 ID 토큰 · 기업용 화면의 접속 코드)만 받고, 쿠키는 받지 않아요.
   // 관리자 주소(/v1/admin/…: 기획서 AI · 응모 목록)는 브라우저가 아닌 곳 — 명령줄 · 서버 — 에서 부르는 주소라 CORS 머리말을 붙이지 않아요
   app.use(
     cors({
       origin: (origin, c) => (!c.req.path.startsWith(ADMIN_PATH_PREFIX) && corsOrigins.includes(origin) ? origin : null),
-      allowMethods: (_origin, c) => (c.req.path === PUBLIC_KIKAKUSHO_PATH ? ["GET", "POST", "OPTIONS"] : ["GET", "HEAD", "OPTIONS"]),
+      allowMethods: (_origin, c) =>
+        c.req.path === PUBLIC_KIKAKUSHO_PATH || c.req.path === PUBLIC_KIKAKUSHO_CONFIRM_PATH ? ["GET", "POST", "OPTIONS"] : ["GET", "HEAD", "OPTIONS"],
       allowHeaders: ["Content-Type", "Authorization"],
       // 횟수 한도(429)의 「다시 해도 되는 때」를 웹이 읽을 수 있게 (기본으로는 브라우저가 이 머리말을 가려요)
       exposeHeaders: ["Retry-After"],
@@ -328,8 +336,11 @@ export function createApp(deps: AppDeps): Hono {
   // - 답은 Structured Outputs 의 6칸 모양으로만 와요 (normalize 가 칸 길이를 자르고, 대상이 아니면 칸을 비워요)
   // - 같은 사람 · 한 시간 · 하루 횟수를 세서, 하루 비용의 상한을 지켜요
   // - 만든 기획서는 퀘스트 응모로 남겨요 (db/quest.sql). 서버 기록에는 한마디 · 결과 · 이름 · 메일을 남기지 않아요
+  // - preview: true 면 대상(ok)인 기획서는 아직 남기지 않고 초안 번호를 돌려줘요 → 응모자가 확인하고
+  //   「この内容で応募する」(POST /v1/kikakusho/confirm)를 누르면 그때 남겨요. 대상이 아니면 지금처럼 바로 남기고 다시 쓰도록 안내해요
   const open = deps.kikakushoPublic;
   const openNow = open?.now ?? Date.now;
+  const drafts = open ? (open.drafts ?? createDraftStore(openNow)) : null;
   const openLimiters = open
     ? {
         user: createKeyedLimiter(open.limits.perUserHourly, HOUR_MS, openNow),
@@ -361,6 +372,8 @@ export function createApp(deps: AppDeps): Hono {
 
       const body = await readJsonObject(c);
       if (body instanceof Response) return body;
+      // 확인 화면이 있는 웹은 preview: true 를 보내요 (옛 웹 · 앱은 보내지 않아요 → 지금처럼 바로 남겨요)
+      const preview = body.preview === true;
       let request;
       try {
         // 테마는 요청에서 받지 않아요
@@ -401,21 +414,13 @@ export function createApp(deps: AppDeps): Hono {
 
       const k = result.kikakusho;
       const plainText = renderPlainText(result.hitokoto, k, SELF_AI_NOTE);
-      // 응모로 남겨요. 남기지 못해도 기획서는 돌려주고, 웹이 「記録できませんでした」를 알려요
-      let recorded = true;
-      try {
-        await open.entries.save({ entrant: user, theme: open.theme, hitokoto: result.hitokoto, kikakusho: k, plainText, rulesVersion: result.rulesVersion });
-      } catch (error) {
-        recorded = false;
-        log({ at: new Date().toISOString(), level: "error", msg: "quest entry save failed", error: error instanceof Error ? error.name : "unknown" });
-      }
-      if (recorded && open.onRecorded) {
-        // 근거 보고서는 응모자에게 보여 주지 않아요: 일꾼만 깨우고, 응답은 그대로예요
-        try {
-          open.onRecorded({ eligibility: k.eligibility });
-        } catch (error) {
-          log({ at: new Date().toISOString(), level: "error", msg: "onRecorded failed", error: error instanceof Error ? error.name : "unknown" });
-        }
+      const content = { theme: open.theme, hitokoto: result.hitokoto, kikakusho: k, plainText, rulesVersion: result.rulesVersion };
+      // 확인 화면이 있으면: 대상(ok)인 기획서는 초안으로 맡아 두고, 응모자가 「この内容で応募する」를 누를 때 남겨요
+      const draft = preview && drafts && k.eligibility === "ok" ? drafts.put(user.sub, content) : null;
+      // 그 밖에는 바로 응모로 남겨요. 남기지 못해도 기획서는 돌려주고, 웹이 「記録できませんでした」를 알려요
+      let recorded = false;
+      if (draft === null) {
+        recorded = await saveEntry({ entrant: user, ...content });
       }
 
       log({
@@ -424,6 +429,7 @@ export function createApp(deps: AppDeps): Hono {
         eligibility: k.eligibility,
         warnings: k.warnings,
         recorded,
+        draft: draft !== null,
         model: result.model,
         rulesVersion: result.rulesVersion,
         inputTokens: result.usage.inputTokens,
@@ -446,9 +452,68 @@ export function createApp(deps: AppDeps): Hono {
         theme: open.theme,
         rulesVersion: result.rulesVersion,
         recorded,
+        // 확인 전의 초안: 이 번호로 POST /v1/kikakusho/confirm 을 부르면 응모가 돼요
+        ...(draft !== null ? { draft: { id: draft.id, expiresAt: new Date(draft.expiresAt).toISOString() } } : {}),
       });
     },
   );
+
+  // 「この内容で応募する」: 확인한 초안을 그대로 응모로 남겨요 (AI 를 다시 부르지 않아요)
+  // - 같은 Google 계정만 쓸 수 있어요. 없거나 · 지났거나 · 다른 사람의 번호면 모두 410 draft_expired (웹이 다시 만들도록 안내)
+  // - 남기지 못하면 초안은 그대로 두고 503 → 웹에서 다시 누를 수 있어요. 남긴 뒤에는 초안을 지워요 (두 번 남지 않아요)
+  app.post(
+    PUBLIC_KIKAKUSHO_CONFIRM_PATH,
+    bodyLimit({ maxSize: MAX_CONFIRM_BODY_BYTES, onError: (c) => c.json(errorBody("invalid_request", "request body is too large"), 413) }),
+    async (c) => {
+      if (!open || !drafts) return c.json(errorBody("unavailable", "kikakusho is turned off"), 503);
+
+      let user: GoogleUser;
+      try {
+        user = await open.verifier.verify(bearerToken(c.req.header("Authorization")) ?? "");
+      } catch (error) {
+        if (!(error instanceof GoogleAuthError)) throw error;
+        c.header("WWW-Authenticate", 'Bearer realm="kikakusho"');
+        return c.json({ error: { code: "login_required", message: "sign in with Google first", reason: error.reason } }, 401);
+      }
+
+      const body = await readJsonObject(c);
+      if (body instanceof Response) return body;
+      const id = body.draftId;
+      if (typeof id !== "string" || !DRAFT_ID_PATTERN.test(id)) return c.json(errorBody("invalid_request", "draftId is required"), 400);
+
+      const found = drafts.find(id, user.sub);
+      if (found.kind !== "ok") {
+        log({ at: new Date().toISOString(), msg: "kikakusho_confirm", result: found.kind });
+        return c.json(errorBody("draft_expired", "this kikakusho is no longer kept; make it again"), 410);
+      }
+
+      const recorded = await saveEntry({ entrant: user, ...found.draft.content });
+      log({ at: new Date().toISOString(), msg: "kikakusho_confirm", result: recorded ? "recorded" : "save_failed", eligibility: found.draft.content.kikakusho.eligibility });
+      if (!recorded) return c.json(errorBody("unavailable", "the entry could not be recorded; try again"), 503);
+      drafts.remove(id);
+      return c.json({ recorded: true });
+    },
+  );
+
+  /** 응모로 남겨요. 남겼으면 근거 보고서의 일꾼을 깨워요. 실패는 기록에만 남기고 false */
+  async function saveEntry(entry: Parameters<EntryStore["save"]>[0]): Promise<boolean> {
+    if (!open) return false;
+    try {
+      await open.entries.save(entry);
+    } catch (error) {
+      log({ at: new Date().toISOString(), level: "error", msg: "quest entry save failed", error: error instanceof Error ? error.name : "unknown" });
+      return false;
+    }
+    if (open.onRecorded) {
+      // 근거 보고서는 응모자에게 보여 주지 않아요: 일꾼만 깨우고, 응답은 그대로예요
+      try {
+        open.onRecorded({ eligibility: entry.kikakusho.eligibility });
+      } catch (error) {
+        log({ at: new Date().toISOString(), level: "error", msg: "onRecorded failed", error: error instanceof Error ? error.name : "unknown" });
+      }
+    }
+    return true;
+  }
 
   // 기업용 화면: 대상(ok) 기획서와 근거 보고서 (접속 코드 = Authorization: Bearer)
   // - 응모자의 이름 · 메일은 보내지 않아요 (응모자는 「A1B2C3」 같은 표시로만 구별해요)

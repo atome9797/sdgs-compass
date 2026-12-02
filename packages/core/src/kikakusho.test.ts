@@ -12,6 +12,8 @@ import {
   failureMessage,
   fetchKikakushoStatus,
   hitokotoLength,
+  KIKAKUSHO_CONFIRM_PATH,
+  confirmKikakusho,
   parseKikakushoView,
   requestKikakusho,
   splitSentences,
@@ -116,6 +118,17 @@ describe("parseKikakushoView", () => {
     expect(view).toMatchObject({ eligibility: "no_method", reason: "減らす方法が書かれていません。", plainText: null, masked: true, hasAdded: false });
   });
 
+  it("초안 번호: preview 로 받은 대상(ok) 기획서이고 아직 남지 않았을 때만", () => {
+    const DRAFT = "AbCdEfGhIjKlMnOpQrStUv";
+    expect(parseKikakushoView(okBody({ recorded: false, draft: { id: DRAFT, expiresAt: "2026-12-02T04:00:00.000Z" } }))!.draftId).toBe(DRAFT);
+    // 옛 서버(draft 없음) · 이미 남았음 · 모양이 틀림 → null (그러면 확인 화면 없이 지금처럼)
+    expect(parseKikakushoView(okBody())!.draftId).toBeNull();
+    expect(parseKikakushoView(okBody({ recorded: true, draft: { id: DRAFT } }))!.draftId).toBeNull();
+    for (const draft of [DRAFT, { id: "short" }, { id: "../../x/y/z/aaaaaaaaaa" }, { id: 12 }, null]) {
+      expect(parseKikakushoView(okBody({ recorded: false, draft }))!.draftId).toBeNull();
+    }
+  });
+
   it("모양이 틀리면 null", () => {
     expect(parseKikakushoView(null)).toBeNull();
     expect(parseKikakushoView({})).toBeNull();
@@ -139,6 +152,15 @@ describe("requestKikakusho", () => {
     expect(calls[0].init?.method).toBe("POST");
     expect(calls[0].init?.headers).toEqual({ "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` });
     expect(JSON.parse(calls[0].init?.body ?? "")).toEqual({ hitokoto: HITOKOTO });
+  });
+
+  it("확인 화면이 있으면 preview: true 를 같이 보내요", async () => {
+    const { fetchImpl, calls } = fakeFetch(200, okBody({ recorded: false, draft: { id: "AbCdEfGhIjKlMnOpQrStUv" } }));
+    const outcome = await requestKikakusho(BASE, HITOKOTO, TOKEN, fetchImpl, { preview: true });
+    expect(JSON.parse(calls[0].init?.body ?? "")).toEqual({ hitokoto: HITOKOTO, preview: true });
+    expect(outcome.ok && outcome.value.draftId).toBe("AbCdEfGhIjKlMnOpQrStUv");
+    await requestKikakusho(BASE, HITOKOTO, TOKEN, fetchImpl, { preview: false });
+    expect(JSON.parse(calls[1].init?.body ?? "")).toEqual({ hitokoto: HITOKOTO });
   });
 
   it("비었거나 너무 길거나 로그인하지 않았으면 보내지 않아요", async () => {
@@ -172,6 +194,43 @@ describe("requestKikakusho", () => {
   });
 });
 
+describe("confirmKikakusho (「この内容で応募する」)", () => {
+  const DRAFT = "AbCdEfGhIjKlMnOpQrStUv";
+
+  it("초안 번호만 JSON 으로, 로그인 토큰은 Authorization 으로 보내고, recorded: true 면 ok", async () => {
+    const { fetchImpl, calls } = fakeFetch(200, { recorded: true });
+    expect(await confirmKikakusho(`${BASE}/`, DRAFT, TOKEN, fetchImpl)).toEqual({ ok: true });
+    expect(calls[0].url).toBe(`${BASE}${KIKAKUSHO_CONFIRM_PATH}`);
+    expect(calls[0].init?.method).toBe("POST");
+    expect(calls[0].init?.headers).toEqual({ "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` });
+    expect(JSON.parse(calls[0].init?.body ?? "")).toEqual({ draftId: DRAFT });
+  });
+
+  it("상태 번호마다 실패의 종류 (410 = 다시 만들기, 503 = 다시 누르기)", async () => {
+    const cases: [number, unknown, string][] = [
+      [410, { error: { code: "draft_expired" } }, "expired"],
+      [400, {}, "expired"],
+      [413, {}, "expired"],
+      [404, {}, "expired"],
+      [401, {}, "login"],
+      [503, {}, "save"],
+      [500, {}, "network"],
+      [200, { recorded: false }, "network"],
+      [200, new Error("not json"), "network"],
+    ];
+    for (const [status, body, kind] of cases) {
+      expect(await confirmKikakusho(BASE, DRAFT, TOKEN, fakeFetch(status, body).fetchImpl)).toEqual({ ok: false, failure: { kind } });
+    }
+    const { fetchImpl, calls } = fakeFetch(200, { recorded: true });
+    expect(await confirmKikakusho(BASE, DRAFT, " ", fetchImpl)).toEqual({ ok: false, failure: { kind: "login" } });
+    expect(calls).toHaveLength(0);
+    const throwing: FetchLike = async () => {
+      throw new TypeError("Network request failed");
+    };
+    expect(await confirmKikakusho(BASE, DRAFT, TOKEN, throwing)).toEqual({ ok: false, failure: { kind: "network" } });
+  });
+});
+
 describe("fetchKikakushoStatus", () => {
   it("켜져 있는지 · 테마 · 글자 수 · Google 클라이언트 ID. 닿지 않으면 null", async () => {
     const on = fakeFetch(200, { enabled: true, theme: "テーマA", maxLength: 300, login: "google", googleClientId: CLIENT_ID });
@@ -201,6 +260,7 @@ describe("문구", () => {
 
   it("쓰는 문구 키가 모두 사전에 있어요", () => {
     for (const key of [...Object.values(KIKAKUSHO_FIELD_LABEL_KEYS), ...Object.values(KIKAKUSHO_RESULT_KEYS)]) expect(MESSAGES).toHaveProperty(key);
-    for (const kind of ["invalid", "login", "off", "ai", "network"] as const) expect(MESSAGES).toHaveProperty(failureMessage({ kind }).key);
+    for (const kind of ["invalid", "login", "off", "ai", "network", "expired", "save"] as const) expect(MESSAGES).toHaveProperty(failureMessage({ kind }).key);
+    for (const key of ["title", "lead", "confirm", "confirming", "rewrite", "note"]) expect(MESSAGES).toHaveProperty(`kikakusho.review.${key}`);
   });
 });

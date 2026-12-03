@@ -95,6 +95,11 @@ export const kikakusho = {
   "kikakusho.resultTitle": { ja: "企画書（下書き）", ko: "기획서 (초안)" },
   "kikakusho.resultNote": { ja: "AIが整えた下書きです。内容は自分で確かめてから使ってください。", ko: "AI 가 정리한 초안이에요. 내용은 직접 확인한 뒤에 써 주세요." },
   "kikakusho.resultLangNote": { ja: "企画書は日本語で作られます。", ko: "기획서는 일본어로 만들어져요." },
+  // 2026-12-03: 한국어 화면에서는 기획서를 한국어로 만들어요 (서버가 ko 로 답했을 때)
+  "kikakusho.resultLangNoteKo": {
+    ja: "企画書は韓国語で作られます。審査のときは、日本語に訳して読みます。",
+    ko: "기획서는 한국어로 만들어져요. 심사할 때는 일본어로 번역해서 봐요.",
+  },
 
   "kikakusho.field.who": { ja: "① だれが困っている？", ko: "① 누가 곤란한가요?" },
   "kikakusho.field.problem": { ja: "② 何に困っている？（いまはどうしている？）", ko: "② 무엇이 곤란한가요? (지금은 어떻게 하고 있나요?)" },

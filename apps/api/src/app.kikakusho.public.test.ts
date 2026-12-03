@@ -5,7 +5,8 @@ import { DRAFT_TTL_MS, type DraftStore, createDraftStore } from "./kikakusho/dra
 import { type KikakushoModel, KikakushoUpstreamError, type ModelResult } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier } from "./kikakusho/googleAuth";
 import { MAX_EDIT_LENGTH } from "./kikakusho/edits";
-import { AI_ADDED_MARK, EXAMPLE_NO_METHOD, EXAMPLE_OK, SELF_AI_NOTE, SELF_EDITED_NOTE } from "./kikakusho/rules";
+import { AI_ADDED_MARK, EXAMPLE_NO_METHOD, EXAMPLE_OK, KOREAN_OUTPUT_RULES, SELF_AI_NOTE, SELF_EDITED_NOTE, kikakushoSystemPrompt } from "./kikakusho/rules";
+import { TRANSLATE_SYSTEM_PROMPT, TRANSLATION_SCHEMA } from "./kikakusho/translate";
 import { createMemoryEntryStore } from "./questEntries";
 import { createMemoryRepo } from "./repo";
 
@@ -41,6 +42,7 @@ function setup(
     now?: () => number;
     onRecorded?: KikakushoPublicDeps["onRecorded"];
     drafts?: DraftStore;
+    translateTimeoutMs?: number;
   } = {},
 ) {
   const logs: Record<string, unknown>[] = [];
@@ -56,7 +58,18 @@ function setup(
   const kikakushoPublic: KikakushoPublicDeps | undefined =
     options.configured === false
       ? undefined
-      : { model, theme: THEME, limits, verifier, googleClientId: CLIENT_ID, entries: store, now: options.now, onRecorded: options.onRecorded, drafts: options.drafts };
+      : {
+          model,
+          theme: THEME,
+          limits,
+          verifier,
+          googleClientId: CLIENT_ID,
+          entries: store,
+          now: options.now,
+          onRecorded: options.onRecorded,
+          drafts: options.drafts,
+          translateTimeoutMs: options.translateTimeoutMs,
+        };
   const app = createApp({ repo: createMemoryRepo([]), corsOrigins: [ORIGIN], log: (entry) => logs.push({ ...entry }), kikakushoPublic });
   return { app, logs, prompts, store };
 }
@@ -249,7 +262,7 @@ describe("POST /v1/kikakusho (웹의 버튼, Google 로그인)", () => {
     const { app } = setup({ onRecorded: (entry) => calls.push(entry) });
     const res = await post(app, { hitokoto: HITOKOTO });
     expect(calls).toEqual([{ eligibility: "ok" }]);
-    expect(Object.keys((await res.json()) as object).sort()).toEqual(["hitokoto", "kikakusho", "maskedInInput", "plainText", "recorded", "rulesVersion", "theme"]);
+    expect(Object.keys((await res.json()) as object).sort()).toEqual(["hitokoto", "kikakusho", "lang", "maskedInInput", "plainText", "recorded", "rulesVersion", "theme"]);
 
     const failing = setup({ failingStore: true, onRecorded: (entry) => calls.push(entry) });
     await post(failing.app, { hitokoto: HITOKOTO });
@@ -588,5 +601,118 @@ describe("웹(packages/core)과 서버의 약속이 같아요", () => {
     expect(core.KIKAKUSHO_ADDED_MARK).toBe(rules.AI_ADDED_MARK);
     expect(core.KIKAKUSHO_FALLBACK_THEME).toBe(rules.DEFAULT_THEME);
     for (const key of rules.FIELD_KEYS) expect(MESSAGES[core.KIKAKUSHO_FIELD_LABEL_KEYS[key]].ja).toBe(rules.FIELD_LABELS[key]);
+  });
+});
+
+// 12/3 추가: 한국어 화면에서는 기획서를 한국어로 만들고, 응모로 남길 때 심사용으로 일본어로 번역해요
+describe("한국어 화면 (lang: ko)", () => {
+  const KO_HITOKOTO = "편의점에서 비닐봉투를 거절하면 스탬프를 하나 준다";
+  const KO_OK = {
+    eligibility: "ok",
+    reason: "",
+    who: { text: "편의점에서 물건을 사는 학생.", added: "" },
+    problem: { text: "비닐봉투를 받고 바로 버린다.", added: "" },
+    summary: { text: "봉투를 거절하면 스탬프를 줘서 봉투를 줄인다.", added: "" },
+    action: { text: "계산할 때 봉투를 거절하면 스탬프를 하나 준다.", added: "10개를 모으면 음료를 하나 준다." },
+    firstStep: { text: "1주일 동안 학내 매점 한 곳에서 시험한다.", added: "" },
+    metric: { text: "1주일 동안 나간 봉투의 수를 시험 전 1주일과 비교한다.", added: "" },
+    questions: ["어느 가게에서 시험하고 싶나요?"],
+  };
+  const JA = {
+    hitokoto: "コンビニでレジ袋をことわったら、スタンプを1つあげる",
+    reason: "",
+    who: { text: "コンビニで買い物をする学生。", added: "" },
+    problem: { text: "レジ袋をもらって、すぐ捨てている。", added: "" },
+    summary: { text: "袋をことわるとスタンプがもらえるようにして、袋を減らす。", added: "" },
+    action: { text: "会計のときに袋をことわったら、スタンプを1つあげる。", added: "10個集めたら飲み物を1つあげる。" },
+    firstStep: { text: "1週間、学内の売店1か所で試す。", added: "" },
+    metric: { text: "1週間に出た袋の数を、試す前の1週間とくらべる。", added: "" },
+    questions: ["どのお店で試したいですか？"],
+  };
+
+  /** 기획서 · 번역을 system 으로 가려서 답하는 가짜 AI. translate 가 "fail" 이면 오류, "hang" 이면 끝나지 않아요 */
+  function koModel(options: { translate?: "ok" | "fail" | "hang" } = {}) {
+    const calls: { system: string; user: string; schema?: Record<string, unknown> }[] = [];
+    const model: KikakushoModel = {
+      async generate(prompt): Promise<ModelResult> {
+        calls.push(prompt);
+        if (prompt.system === TRANSLATE_SYSTEM_PROMPT) {
+          if (options.translate === "fail") throw new KikakushoUpstreamError("Claude API error (InternalServerError)", 500);
+          if (options.translate === "hang") return new Promise<ModelResult>(() => undefined);
+          return { output: JSON.parse(JSON.stringify(JA)), stopReason: "end_turn", model: "claude-test", usage: USAGE };
+        }
+        return { output: JSON.parse(JSON.stringify(KO_OK)), stopReason: "end_turn", model: "claude-test", usage: USAGE };
+      },
+    };
+    return { model, calls };
+  }
+
+  it("만들 때 한국어 규칙을 붙이고, 확인 화면 · 응모 완료는 한국어. 남기는 기획서는 일본어 번역 + 한국어 원문", async () => {
+    const { model, calls } = koModel();
+    const { app, store, logs } = setup({ model });
+    const preview = await post(app, { hitokoto: KO_HITOKOTO, preview: true, lang: "ko" });
+    expect(preview.status).toBe(200);
+    const body = (await preview.json()) as PreviewBody & { lang: string; kikakusho: { fields: Record<string, { text: string }> } };
+    expect(body.lang).toBe("ko");
+    expect(body.kikakusho.fields.who.text).toBe(KO_OK.who.text);
+    expect(calls[0].system).toBe(kikakushoSystemPrompt("ko"));
+    expect(calls[0].system).toContain(KOREAN_OUTPUT_RULES);
+    expect(store.entries).toHaveLength(0);
+
+    const res = await confirm(app, { draftId: body.draft?.id, fields: { action: "계산할 때 봉투를 거절하면 스탬프를 준다." } });
+    expect(res.status).toBe(200);
+    const done = (await res.json()) as { kikakusho: { fields: Record<string, { text: string }> }; edited: string[] };
+    // 응모자에게 돌려주는 것은 한국어 (본인이 고친 칸 그대로)
+    expect(done.edited).toEqual(["action"]);
+    expect(done.kikakusho.fields.action.text).toBe("계산할 때 봉투를 거절하면 스탬프를 준다.");
+    expect(done.kikakusho.fields.who.text).toBe(KO_OK.who.text);
+
+    // 번역은 한 번, 고친 칸까지 넣어서
+    expect(calls).toHaveLength(2);
+    expect(calls[1].system).toBe(TRANSLATE_SYSTEM_PROMPT);
+    expect(calls[1].schema).toBe(TRANSLATION_SCHEMA);
+    expect(JSON.parse(calls[1].user)).toMatchObject({ hitokoto: KO_HITOKOTO, action: { text: "계산할 때 봉투를 거절하면 스탬프를 준다.", added: "" } });
+
+    expect(store.entries).toHaveLength(1);
+    const saved = store.entries[0];
+    expect(saved.hitokoto).toBe(KO_HITOKOTO);
+    expect(saved.kikakusho.fields.who.text).toBe(JA.who.text);
+    expect(saved.kikakusho.questions).toEqual(JA.questions);
+    expect(saved.kikakusho.lang).toBe("ko");
+    expect(saved.kikakusho.hitokotoJa).toBe(JA.hitokoto);
+    expect(saved.kikakusho.source?.fields.action.text).toBe("계산할 때 봉투를 거절하면 스탬프를 준다.");
+    expect(saved.kikakusho.source?.fields.who.text).toBe(KO_OK.who.text);
+    expect(saved.kikakusho.translationFailed).toBeUndefined();
+    // 고친 칸의 기록(edited · original)은 그대로
+    expect((saved.kikakusho as { edited?: string[] }).edited).toEqual(["action"]);
+    expect(logs.find((log) => log.msg === "kikakusho_translate")).toMatchObject({ result: "ok" });
+  });
+
+  it("번역에 실패하거나 시간이 넘으면 한국어 그대로 남기고 표시만 붙여요 (응모는 성공)", async () => {
+    for (const translate of ["fail", "hang"] as const) {
+      const { model } = koModel({ translate });
+      const { app, store, logs } = setup({ model, translateTimeoutMs: 50 });
+      const preview = (await (await post(app, { hitokoto: KO_HITOKOTO, preview: true, lang: "ko" })).json()) as PreviewBody;
+      const res = await confirm(app, { draftId: preview.draft?.id });
+      expect(res.status).toBe(200);
+      const saved = store.entries[0];
+      expect(saved.kikakusho.fields.who.text).toBe(KO_OK.who.text);
+      expect(saved.kikakusho.lang).toBe("ko");
+      expect(saved.kikakusho.translationFailed).toBe(true);
+      expect(logs.find((log) => log.msg === "kikakusho_translate")).toMatchObject({ level: "error", result: "failed" });
+    }
+  });
+
+  it("lang 이 없거나 ja · 모르는 값이면 지금처럼 일본어로 만들고 번역하지 않아요", async () => {
+    for (const lang of [undefined, "ja", "fr"]) {
+      const { model, calls } = koModel();
+      const { app, store } = setup({ model });
+      const preview = (await (await post(app, { hitokoto: HITOKOTO, preview: true, ...(lang ? { lang } : {}) })).json()) as PreviewBody & { lang: string };
+      expect(preview.lang).toBe("ja");
+      expect(calls[0].system).toBe(kikakushoSystemPrompt("ja"));
+      await confirm(app, { draftId: preview.draft?.id });
+      expect(calls).toHaveLength(1);
+      expect(store.entries[0].kikakusho.lang).toBeUndefined();
+    }
   });
 });

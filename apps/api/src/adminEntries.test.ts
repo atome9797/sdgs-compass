@@ -42,7 +42,7 @@ describe("buildEntriesTable", () => {
   it("열: 일시 · 기간 · 최신 · 이름 · 메일 · 판정 · 한마디 · ①〜⑥ … ID, 그 뒤에 본인이 고친 칸(12/2 추가 — 이미 쓰는 시트의 열이 밀리지 않게 맨 뒤). 칸은 모두 글자", () => {
     expect(ENTRY_COLUMNS.slice(0, 7)).toEqual(["応募日時（日本時間）", "受付期間", "同じ人の最新", "名前", "メール", "AIの判定（参考）", "ひとこと"]);
     expect(ENTRY_COLUMNS.slice(7, 13)).toEqual(FIELD_KEYS.map((key) => FIELD_LABELS[key]));
-    expect(ENTRY_COLUMNS.slice(-3)).toEqual([ID_COLUMN, "本人が直した欄", "直す前のAIの案"]);
+    expect(ENTRY_COLUMNS.slice(-5)).toEqual([ID_COLUMN, "本人が直した欄", "直す前のAIの案", "原文の言語", "原文の企画書"]);
 
     const entry = row("aaaa1111", "2026-11-30T10:41:00Z");
     const table = buildEntriesTable({ rows: [entry], total: 1 }, { now: NOW });
@@ -55,6 +55,30 @@ describe("buildEntriesTable", () => {
     expect(cells[column("応募者コード")]).toBe("AAAA11");
     expect(cells[column("本人が直した欄")]).toBe("");
     expect(cells[column("直す前のAIの案")]).toBe("");
+    expect(cells[column("原文の言語")]).toBe("");
+    expect(cells[column("原文の企画書")]).toBe("");
+  });
+
+  it("한국어로 만든 기획서(12/3 추가): 6칸은 일본어 번역, 한마디 칸에 번역을 붙이고, 원문은 맨 뒤 「原文の企画書」. 번역하지 못했으면 그렇다고", () => {
+    const koFields = Object.fromEntries(FIELD_KEYS.map((key) => [key, { text: `한국어 ${key}.`, added: "" }])) as typeof OK.fields;
+    const translated = {
+      ...OK,
+      lang: "ko",
+      source: { hitokoto: "편의점 봉투", reason: "", fields: koFields, questions: ["어디서?"] },
+      hitokotoJa: "コンビニの袋",
+    };
+    const done = row("kkkk1111", "2026-11-30T10:41:00Z", { hitokoto: "편의점 봉투", kikakusho: translated });
+    const failed = row("kkkk2222", "2026-11-30T10:42:00Z", { hitokoto: "한국어 한마디", kikakusho: { ...OK, fields: koFields, lang: "ko", translationFailed: true } });
+    const table = buildEntriesTable({ rows: [done, failed], total: 2 }, { now: NOW });
+    const [a, b] = table.rows;
+    expect(a[column("ひとこと")]).toBe("편의점 봉투\n（日本語訳）コンビニの袋");
+    expect(a[column(FIELD_LABELS.action)]).toBe(fieldText(OK.fields.action));
+    expect(a[column("原文の言語")]).toBe("韓国語");
+    expect(a[column("原文の企画書")]).toBe(FIELD_KEYS.map((key) => `${FIELD_LABELS[key].split(" ")[0]} 한국어 ${key}.`).join("\n"));
+    expect(b[column("ひとこと")]).toBe("한국어 한마디");
+    expect(b[column(FIELD_LABELS.action)]).toBe("한국어 action.");
+    expect(b[column("原文の言語")]).toBe("韓国語（翻訳できませんでした）");
+    expect(b[column("原文の企画書")]).toBe("");
   });
 
   it("본인이 고친 칸: 칸에는 고친 글, 「本人が直した欄」에 번호, 「直す前のAIの案」에 고치기 전의 AI 의 글 (줄마다)", () => {

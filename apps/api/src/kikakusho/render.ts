@@ -5,30 +5,34 @@
 import type { Kikakusho, KikakushoField } from "./normalize";
 import { AI_ADDED_MARK, AI_ADDED_NOTE, AI_NOTE, FIELD_KEYS, FIELD_LABELS } from "./rules";
 
-/** 문장 끝에 「。」가 없으면 붙여요 */
+/** 문장 끝에 「。」가 없으면 붙여요 (한국어 기획서는 「.」로 끝나요 — 12/3) */
 function sentence(value: string): string {
   const text = value.trim();
   if (text === "") return "";
-  return /[。！？!?」』）)]$/.test(text) ? text : `${text}。`;
+  return /[。！？!?.」』）)]$/.test(text) ? text : `${text}。`;
 }
 
-/** 「A。B。」 → 「A（AIが足した案）。B（AIが足した案）。」 */
+/** 「A。B。」 → 「A（AIが足した案）。B（AIが足した案）。」 (한국어 「A. B.」도 문장마다. 「1.5」 같은 수는 나누지 않아요) */
 function markAdded(value: string): string {
   return value
-    .split(/(?<=[。！？!?])/)
+    .split(/(?<=[。！？!?])|(?<=\.)(?=\s)/)
     .map((part) => part.trim())
     .filter((part) => part !== "")
     .map((part) => {
-      const end = /[。！？!?]$/.exec(part)?.[0] ?? "。";
-      const body = part.replace(/[。！？!?]$/, "");
+      const end = /[。！？!?.]$/.exec(part)?.[0] ?? "。";
+      const body = part.replace(/[。！？!?.]$/, "");
       return `${body}${AI_ADDED_MARK}${end}`;
     })
-    .join("");
+    // 「.」로 끝나는 문장(한국어)은 빈칸으로 잇고, 일본어는 그대로 붙여요
+    .reduce((joined, part) => (joined === "" ? part : `${joined}${joined.endsWith(".") ? " " : ""}${part}`), "");
 }
 
 /** 한 칸의 글: 한마디에서 읽은 문장 + AI 가 보탠 문장(표시 붙임) */
 export function fieldText(field: KikakushoField): string {
-  return `${sentence(field.text)}${markAdded(field.added)}`;
+  const head = sentence(field.text);
+  const tail = markAdded(field.added);
+  // 한국어(「.」로 끝남)는 빈칸으로 이어요
+  return head !== "" && tail !== "" && head.endsWith(".") ? `${head} ${tail}` : `${head}${tail}`;
 }
 
 /** AI 가 보탠 문장이 있는지. 본인이 고친 칸은 added 가 비어 있고, 남겨 둔 「（AIが足した案）」 표시가 글 안에 있어요 */

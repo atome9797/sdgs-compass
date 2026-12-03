@@ -5,13 +5,14 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { type AdminEntriesReader, MAX_EXPORT_ROWS, buildEntriesTable } from "./adminEntries";
 import type { PublicLimits } from "./kikakusho/config";
-import { DRAFT_ID_PATTERN, type Draft, type DraftLookup, type DraftStore, createDraftStore } from "./kikakusho/drafts";
+import { DRAFT_ID_PATTERN, type Draft, type DraftContent, type DraftLookup, type DraftStore, createDraftStore } from "./kikakusho/drafts";
 import { KikakushoEditError, MAX_EDIT_LENGTH, applyEdits, parseEdits } from "./kikakusho/edits";
 import { type KikakushoModel, KikakushoInputError, KikakushoModelError, KikakushoUpstreamError, checkKikakushoRequest, generateKikakusho } from "./kikakusho/generate";
 import { GoogleAuthError, type GoogleUser, type GoogleVerifier, bearerToken } from "./kikakusho/googleAuth";
 import { renderPlainText } from "./kikakusho/render";
+import { translateKikakusho, withTranslation, withoutTranslation } from "./kikakusho/translate";
 import { type Eligibility, MAX_HITOKOTO_LENGTH, SELF_AI_NOTE, SELF_EDITED_NOTE } from "./kikakusho/rules";
-import type { EntryStore } from "./questEntries";
+import type { EntryStore, QuestEntry } from "./questEntries";
 import type { ApiRepo } from "./repo";
 import type { CompanyReader } from "./researchStore";
 
@@ -43,6 +44,8 @@ export interface KikakushoPublicDeps {
   readonly onRecorded?: (entry: { readonly eligibility: Eligibility }) => void;
   /** 확인 전의 기획서(초안)를 맡아 두는 곳. 운영 서버는 DB(createPgDraftStore), 없으면 메모리에 만들어요 (시험에서 바꿔 끼워요) */
   readonly drafts?: DraftStore;
+  /** 한국어 기획서를 일본어로 번역할 때 기다리는 시간 (없으면 40초. 넘으면 한국어 그대로 남겨요) */
+  readonly translateTimeoutMs?: number;
   /** 시험에서 시계를 바꿔 끼워요 */
   readonly now?: () => number;
 }
@@ -108,6 +111,29 @@ const ADMIN_PATH_PREFIX = "/v1/admin/";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+/** 응모를 남길 때 번역을 기다리는 시간. 웹은 90초까지 기다려요 (KIKAKUSHO_TIMEOUT_MS) */
+const TRANSLATE_TIMEOUT_MS = 40_000;
+
+/** 정한 시간 안에 끝나지 않으면 TimeoutError 로 멈춰요 (원래 일은 뒤에서 끝나도 결과를 쓰지 않아요) */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const error = new Error(`timed out after ${ms}ms`);
+      error.name = "TimeoutError";
+      reject(error);
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 type ErrorCode =
   | "invalid_request"
@@ -396,7 +422,8 @@ export function createApp(deps: AppDeps): Hono {
       let request;
       try {
         // 테마는 요청에서 받지 않아요
-        request = checkKikakushoRequest({ hitokoto: body.hitokoto, theme: open.theme });
+        // lang: 웹의 화면 언어. 한국어(ko)면 기획서를 한국어로 만들고, 응모로 남길 때 심사용으로 일본어로 번역해요
+        request = checkKikakushoRequest({ hitokoto: body.hitokoto, theme: open.theme, lang: body.lang });
       } catch (error) {
         if (error instanceof KikakushoInputError) return c.json(errorBody("invalid_request", error.message), 400);
         throw error;
@@ -433,7 +460,14 @@ export function createApp(deps: AppDeps): Hono {
 
       const k = result.kikakusho;
       const plainText = renderPlainText(result.hitokoto, k, SELF_AI_NOTE);
-      const content = { theme: open.theme, hitokoto: result.hitokoto, kikakusho: k, plainText, rulesVersion: result.rulesVersion };
+      const content: DraftContent = {
+        theme: open.theme,
+        hitokoto: result.hitokoto,
+        kikakusho: k,
+        plainText,
+        rulesVersion: result.rulesVersion,
+        ...(result.lang === "ko" ? { lang: "ko" as const } : {}),
+      };
       // 확인 화면이 있으면: 대상(ok)인 기획서는 초안으로 맡아 두고, 응모자가 「この内容で応募する」를 누를 때 남겨요
       // 초안을 맡기지 못하면(DB 가 잠깐 안 됨) 예전처럼 바로 응모로 남겨요 → 웹은 확인 화면 없이 「応募完了」를 보여요
       let draft: Draft | null = null;
@@ -478,6 +512,7 @@ export function createApp(deps: AppDeps): Hono {
         plainText,
         theme: open.theme,
         rulesVersion: result.rulesVersion,
+        lang: result.lang,
         recorded,
         // 확인 전의 초안: 이 번호로 POST /v1/kikakusho/confirm 을 부르면 응모가 돼요
         ...(draft !== null ? { draft: { id: draft.id, expiresAt: new Date(draft.expiresAt).toISOString() } } : {}),
@@ -555,9 +590,35 @@ export function createApp(deps: AppDeps): Hono {
     },
   );
 
+  /**
+   * 한국어 화면에서 만든 기획서는 심사용으로 일본어로 번역해서 남겨요 (한국어 원문은 source 에 함께).
+   * 번역하지 못하면(시간 초과 · AI 오류) 한국어 그대로 남기고 translationFailed 를 붙여요 → 응모는 막지 않아요
+   */
+  async function forRecord(entry: QuestEntry): Promise<QuestEntry> {
+    if (!open || entry.lang !== "ko") return entry;
+    const started = Date.now();
+    try {
+      const translation = await withTimeout(translateKikakusho(entry.hitokoto, entry.kikakusho, open.model), open.translateTimeoutMs ?? TRANSLATE_TIMEOUT_MS);
+      log({
+        at: new Date(started).toISOString(),
+        msg: "kikakusho_translate",
+        result: "ok",
+        model: translation.model,
+        inputTokens: translation.usage.inputTokens,
+        outputTokens: translation.usage.outputTokens,
+        ms: Date.now() - started,
+      });
+      return { ...entry, kikakusho: withTranslation(entry.hitokoto, entry.kikakusho, translation) };
+    } catch (error) {
+      log({ at: new Date().toISOString(), level: "error", msg: "kikakusho_translate", result: "failed", error: error instanceof Error ? error.name : "unknown", ms: Date.now() - started });
+      return { ...entry, kikakusho: withoutTranslation(entry.kikakusho) };
+    }
+  }
+
   /** 응모로 남겨요. 남겼으면 근거 보고서의 일꾼을 깨워요. 실패는 기록에만 남기고 false */
-  async function saveEntry(entry: Parameters<EntryStore["save"]>[0]): Promise<boolean> {
+  async function saveEntry(input: QuestEntry): Promise<boolean> {
     if (!open) return false;
+    const entry = await forRecord(input);
     try {
       await open.entries.save(entry);
     } catch (error) {

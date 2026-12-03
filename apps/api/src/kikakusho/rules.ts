@@ -10,7 +10,7 @@
 // 규칙을 바꾸면 RULES_VERSION 을 올리고 docs/ai-kikakusho.md 도 함께 고쳐요.
 
 // 2026-12-02: 응모할 수 있는 사람에 고등학생을 더했어요 (규칙의 첫 줄)
-export const RULES_VERSION = "2026-12-02";
+export const RULES_VERSION = "2026-12-03";
 
 /** 6칸의 JSON 키. 순서가 곧 기획서의 순서예요 */
 export const FIELD_KEYS = ["who", "problem", "summary", "action", "firstStep", "metric"] as const;
@@ -110,6 +110,7 @@ export const KIKAKUSHO_SYSTEM_PROMPT = `あなたは、高校生・大学生・�
 - no_method：「使わない」「買わない」「がまんする」「気をつける」のように、やめる・気をつけるだけで、方法が書かれていない。意見だけのものも同じ。
 - off_theme：テーマと関係がない。
 - needs_review：人を傷つける内容、危ない方法、個人情報が多いなど、運営チームが先に読むべきもの。
+- ひとことが日本語以外（韓国語など）で書かれていても、言語だけを理由に needs_review や off_theme にしないでください。
 迷ったら ok にしてください。ok 以外のときは、6つの欄の text と added をすべて空（""）にして、reason に理由を1文で書いてください。方法を代わりに考えてはいけません。ok のときの reason は空にします。
 
 ## 応募者への質問（questions）
@@ -156,3 +157,22 @@ export const KIKAKUSHO_SCHEMA = {
   required: ["eligibility", "reason", "who", "problem", "summary", "action", "firstStep", "metric", "questions"],
   additionalProperties: false,
 } as const;
+
+/** 기획서를 쓰는 말. 웹의 화면 언어를 따라요 (그 밖의 값은 일본어) — 2026-12-03 추가 */
+export const OUTPUT_LANGS = ["ja", "ko"] as const;
+export type OutputLang = (typeof OUTPUT_LANGS)[number];
+
+export function outputLangOf(value: unknown): OutputLang {
+  return value === "ko" ? "ko" : "ja";
+}
+
+/** 한국어 화면에서 부를 때 규칙 끝에 붙여요. 심사용 일본어 번역은 응모로 남길 때 따로 해요 (translate.ts) */
+export const KOREAN_OUTPUT_RULES = `## 書く言語（韓国語）
+応募者は韓国語の画面を使っています。6つの欄の text と added、reason、questions は、すべて自然な韓国語で書いてください。ひとことが日本語でも韓国語で書きます。
+- 文は「〜한다」「〜할 수 있다」のように言い切ります。1つの欄は1〜2文、全体の長さの目安も同じです。
+- 確かめが必要なところの印は「${NEEDS_CHECK_MARK}」と、この形のまま書いてください。
+- 見本は日本語ですが、まねするのは形だけです。`;
+
+export function kikakushoSystemPrompt(lang: OutputLang): string {
+  return lang === "ko" ? `${KIKAKUSHO_SYSTEM_PROMPT}\n\n${KOREAN_OUTPUT_RULES}` : KIKAKUSHO_SYSTEM_PROMPT;
+}

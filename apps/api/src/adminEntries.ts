@@ -77,6 +77,9 @@ export const ENTRY_COLUMNS: readonly string[] = [
   // 2026-12-02 추가: 확인 화면에서 본인이 고친 칸. 이미 쓰고 있는 시트의 열 너비가 어긋나지 않게 맨 뒤에 붙여요
   "本人が直した欄",
   "直す前のAIの案",
+  // 2026-12-03 추가: 한국어 화면에서 만든 기획서. 위의 6칸 · 理由 · 質問은 심사용 일본어 번역이고, 한국어 원문은 여기에 있어요
+  "原文の言語",
+  "原文の企画書",
 ];
 
 const ELIGIBILITY_LABELS: Readonly<Record<string, string>> = { ok: "対象", no_method: "方法がない", off_theme: "テーマ外", needs_review: "要確認" };
@@ -148,6 +151,30 @@ function originalsOf(kikakusho: unknown, edited: readonly FieldKey[]): string {
     .join("\n");
 }
 
+/** 한국어로 만든 기획서인지 · 번역했는지 */
+function sourceLanguageOf(kikakusho: unknown): string {
+  if (!isRecord(kikakusho) || kikakusho.lang !== "ko") return "";
+  return kikakusho.translationFailed === true ? "韓国語（翻訳できませんでした）" : "韓国語";
+}
+
+/** 한마디 칸: 한국어로 쓴 한마디는 아래에 일본어 번역을 붙여요 */
+function hitokotoOf(hitokoto: string, kikakusho: unknown): string {
+  const translated = isRecord(kikakusho) ? stringOf(kikakusho.hitokotoJa).trim() : "";
+  return translated === "" ? hitokoto : `${hitokoto}\n（日本語訳）${translated}`;
+}
+
+/** 한국어 원문의 6칸: 「① …」를 줄마다 (번역했을 때만) */
+function sourceFieldsOf(kikakusho: unknown): string {
+  const source = isRecord(kikakusho) && isRecord(kikakusho.source) && isRecord(kikakusho.source.fields) ? kikakusho.source.fields : null;
+  if (source === null) return "";
+  return FIELD_KEYS.map((key) => {
+    const text = textOf(source[key]);
+    return text === "" ? "" : `${fieldNumber(key)} ${text}`;
+  })
+    .filter((line) => line !== "")
+    .join("\n");
+}
+
 type Period = "before" | "open" | "after";
 
 function periodOf(createdAt: Date, opensAt: number, closesAt: number): Period {
@@ -194,7 +221,7 @@ export function buildEntriesTable(page: AdminEntriesPage, options: TableOptions)
       row.name,
       row.email,
       ELIGIBILITY_LABELS[row.eligibility] ?? row.eligibility,
-      row.hitokoto,
+      hitokotoOf(row.hitokoto, k),
       ...FIELD_KEYS.map((key) => fieldOf(k, key)),
       isRecord(k) ? stringOf(k.reason) : "",
       questions.map((question) => `・${question}`).join("\n"),
@@ -205,6 +232,8 @@ export function buildEntriesTable(page: AdminEntriesPage, options: TableOptions)
       row.id,
       edited.map(fieldNumber).join("、"),
       originalsOf(k, edited),
+      sourceLanguageOf(k),
+      sourceFieldsOf(k),
     ];
   });
 

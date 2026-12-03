@@ -33,6 +33,7 @@ import {
   type KikakushoDrafts,
   type KikakushoFieldKey,
   type KikakushoFieldView,
+  type KikakushoLang,
   type KikakushoStatus,
   type KikakushoView,
 } from "@sdgs-compass/core/kikakusho";
@@ -82,12 +83,12 @@ function buttonWidth(element: HTMLElement): number {
   return Math.max(200, Math.min(400, Math.floor(element.offsetWidth || 320)));
 }
 
-function Questions({ questions, t }: { questions: readonly string[]; t: TFunction }) {
+function Questions({ questions, lang, t }: { questions: readonly string[]; lang: KikakushoLang; t: TFunction }) {
   if (questions.length === 0) return null;
   return (
     <div className="stack stack--sm">
       <p className="small strong">{t("kikakusho.questionsTitle")}</p>
-      <ul className="kikakusho-questions" lang="ja">
+      <ul className="kikakusho-questions" lang={lang}>
         {questions.map((question) => (
           <li key={question}>{question}</li>
         ))}
@@ -111,10 +112,10 @@ function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view
         {view.reason ? (
           <p className="small">
             <span className="strong">{t("kikakusho.reasonLabel")}：</span>
-            <span lang="ja">{view.reason}</span>
+            <span lang={view.lang}>{view.reason}</span>
           </p>
         ) : null}
-        <Questions questions={view.questions} t={t} />
+        <Questions questions={view.questions} lang={view.lang} t={t} />
         {view.masked ? <Banner tone="info">{t("kikakusho.masked")}</Banner> : null}
         <RecordedNote recorded={view.recorded} t={t} />
       </section>
@@ -144,8 +145,8 @@ function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view
               {/* 확인 화면에서 직접 고쳐서 응모한 칸 */}
               {view.edited.includes(key) ? <Tag tone="success">{t("kikakusho.edited")}</Tag> : null}
             </dt>
-            {/* AI 가 쓴 글은 일본어예요: 한국어 화면에서도 일본어 줄바꿈 · 읽기로 */}
-            <dd lang="ja">
+            {/* AI 가 쓴 글의 말(한국어 화면이면 한국어)로 줄바꿈 · 읽기 */}
+            <dd lang={view.lang}>
               <KikakushoFieldText field={view.fields[key]} addedLabel={t("kikakusho.added")} />
             </dd>
           </Fragment>
@@ -154,9 +155,13 @@ function KikakushoResult({ view, showLangNote, hideRecorded = false, t }: { view
       {view.hasAdded ? <p className="small muted">{t("kikakusho.addedNote")}</p> : null}
       {view.needsCheck ? <Banner tone="warning">{t("kikakusho.needsCheck")}</Banner> : null}
       {view.masked ? <Banner tone="info">{t("kikakusho.masked")}</Banner> : null}
-      <Questions questions={view.questions} t={t} />
+      <Questions questions={view.questions} lang={view.lang} t={t} />
       <p className="small muted">{t("kikakusho.resultNote")}</p>
-      {showLangNote ? <p className="small muted">{t("kikakusho.resultLangNote")}</p> : null}
+      {view.lang === "ko" ? (
+        <p className="small muted">{t("kikakusho.resultLangNoteKo")}</p>
+      ) : showLangNote ? (
+        <p className="small muted">{t("kikakusho.resultLangNote")}</p>
+      ) : null}
       {plainText ? (
         <Button variant="secondary" block onClick={copy}>
           {t("kikakusho.copy")}
@@ -177,6 +182,7 @@ function ReviewField({
   onEdit,
   onDraft,
   onRevert,
+  lang,
   t,
 }: {
   fieldKey: KikakushoFieldKey;
@@ -188,6 +194,7 @@ function ReviewField({
   onEdit: (key: KikakushoFieldKey) => void;
   onDraft: (key: KikakushoFieldKey, value: string) => void;
   onRevert: (key: KikakushoFieldKey) => void;
+  lang: KikakushoLang;
   t: TFunction;
 }) {
   const label = t(KIKAKUSHO_FIELD_LABEL_KEYS[fieldKey]);
@@ -226,7 +233,7 @@ function ReviewField({
           </button>
         )}
       </dt>
-      <dd lang="ja">
+      <dd lang={lang}>
         {open ? (
           <div className="review-field__edit">
             <textarea
@@ -298,7 +305,7 @@ function Review({
         <Banner tone="info">{t(editMax === null ? "kikakusho.review.lead" : "kikakusho.review.leadEdit")}</Banner>
         <div className="review__hitokoto">
           <p className="small muted strong">{t("kikakusho.inputLabel")}</p>
-          <p lang="ja">{hitokoto}</p>
+          <p lang={view.lang}>{hitokoto}</p>
         </div>
       </section>
       <section className="card card--pad stack" aria-labelledby="kikakusho-result-title">
@@ -320,6 +327,7 @@ function Review({
               onEdit={onEdit}
               onDraft={onDraft}
               onRevert={onRevert}
+              lang={view.lang}
               t={t}
             />
           ))}
@@ -328,9 +336,13 @@ function Review({
         {marks.hasAdded ? <p className="small muted">{t("kikakusho.addedNote")}</p> : null}
         {marks.needsCheck ? <Banner tone="warning">{t("kikakusho.needsCheck")}</Banner> : null}
         {view.masked ? <Banner tone="info">{t("kikakusho.masked")}</Banner> : null}
-        <Questions questions={view.questions} t={t} />
+        <Questions questions={view.questions} lang={view.lang} t={t} />
         <p className="small muted">{t("kikakusho.resultNote")}</p>
-        {locale === "ko" ? <p className="small muted">{t("kikakusho.resultLangNote")}</p> : null}
+        {view.lang === "ko" ? (
+          <p className="small muted">{t("kikakusho.resultLangNoteKo")}</p>
+        ) : locale === "ko" ? (
+          <p className="small muted">{t("kikakusho.resultLangNote")}</p>
+        ) : null}
       </section>
       <div className="stack stack--sm review__actions">
         <div aria-live="polite">{error ? <Banner tone="danger">{error}</Banner> : null}</div>
@@ -536,7 +548,8 @@ export function KikakushoScreen() {
     requestRef.current = controller;
     const timer = setTimeout(() => controller.abort(), KIKAKUSHO_TIMEOUT_MS);
     // 확인 화면이 있으니 preview 로 보내요: 대상인 기획서는 아직 남지 않고 초안 번호(draftId)가 와요
-    const outcome = await requestKikakusho(webApiBaseUrl(), hitokoto, login.token, fetchWithSignal(controller.signal), { preview: true });
+    // 한국어 화면이면 기획서를 한국어로 (심사할 때는 서버가 일본어로 번역해요)
+    const outcome = await requestKikakusho(webApiBaseUrl(), hitokoto, login.token, fetchWithSignal(controller.signal), { preview: true, lang: locale === "ko" ? "ko" : "ja" });
     clearTimeout(timer);
     // 화면을 떠났으면 그리지 않아요
     if (requestRef.current !== controller) return;

@@ -63,7 +63,12 @@ export interface KikakushoView {
   readonly draftId: string | null;
   /** 확인 화면에서 본인이 고쳐서 응모한 칸 (응모한 뒤에만. 그 전에는 빈 목록) */
   readonly edited: readonly KikakushoFieldKey[];
+  /** 기획서를 쓴 말. 한국어 화면에서 부르면 ko (심사할 때는 서버가 일본어로 번역해요). 옛 서버는 늘 ja */
+  readonly lang: KikakushoLang;
 }
+
+/** 기획서를 쓰는 말 (2026-12-03 추가) */
+export type KikakushoLang = "ja" | "ko";
 
 /** 확인 화면에서 본인이 고친 칸: 키 → 고친 글. 고치지 않은 칸은 넣지 않아요 */
 export type KikakushoEdits = Readonly<Partial<Record<KikakushoFieldKey, string>>>;
@@ -208,6 +213,7 @@ export function parseKikakushoView(json: unknown): KikakushoView | null {
     hitokoto: str(json.hitokoto) ?? "",
     draftId: ok && json.recorded !== true ? draftIdOf(json.draft) : null,
     edited: [],
+    lang: json.lang === "ko" ? "ko" : "ja",
   };
 }
 
@@ -324,7 +330,7 @@ export async function requestKikakusho(
   hitokoto: string,
   idToken: string,
   fetchImpl: FetchLike,
-  options: { readonly preview?: boolean } = {},
+  options: { readonly preview?: boolean; readonly lang?: KikakushoLang } = {},
 ): Promise<KikakushoOutcome> {
   if (checkHitokoto(hitokoto) !== null) return { ok: false, failure: { kind: "invalid" } };
   if (idToken.trim() === "") return { ok: false, failure: { kind: "login" } };
@@ -332,7 +338,7 @@ export async function requestKikakusho(
     const res = await fetchImpl(`${apiBaseUrl(baseUrl)}${KIKAKUSHO_API_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken.trim()}` },
-      body: JSON.stringify(options.preview ? { hitokoto, preview: true } : { hitokoto }),
+      body: JSON.stringify({ hitokoto, ...(options.preview ? { preview: true } : {}), ...(options.lang === "ko" ? { lang: "ko" } : {}) }),
     });
     if (res.ok) {
       const view = parseKikakushoView(await res.json());

@@ -1,7 +1,9 @@
 // 진짜 SDK(@anthropic-ai/sdk)로 만든 요청이 문서의 모양과 맞는지, HTTP 만 가짜로 바꿔서 확인해요 (API 키 · 네트워크 없이)
 import { describe, expect, it } from "vitest";
 import { KikakushoUpstreamError, createClaudeModel, generateKikakusho } from "./generate";
-import { EXAMPLE_OK, KIKAKUSHO_SYSTEM_PROMPT } from "./rules";
+import { EXAMPLE_OK, KIKAKUSHO_SYSTEM_PROMPT, kikakushoSystemPrompt } from "./rules";
+import { TRANSLATE_SYSTEM_PROMPT, translateKikakusho } from "./translate";
+import { normalizeKikakusho } from "./normalize";
 
 interface Captured {
   url: string;
@@ -55,6 +57,27 @@ describe("createClaudeModel (진짜 SDK + 가짜 HTTP)", () => {
     expect(result.kikakusho.eligibility).toBe("ok");
     expect(result.usage).toEqual({ inputTokens: 2400, outputTokens: 380, cacheReadTokens: 2200, cacheWriteTokens: 0 });
     expect(result.model).toBe("claude-sonnet-5-5");
+  });
+
+  it("한국어(12/3): 만들 때는 한국어 규칙을 붙이고, 번역은 번역 규칙 · 번역의 모양(hitokoto 포함)으로 보내요", async () => {
+    const ja = { hitokoto: "量を選ぶ", reason: "", ...Object.fromEntries(["who", "problem", "summary", "action", "firstStep", "metric"].map((key) => [key, { text: "文。", added: "" }])), questions: [] };
+    let reply = JSON.stringify(EXAMPLE_OK);
+    const { fetch, captured } = fakeFetch(() => apiResponse(reply));
+    const model = createClaudeModel({ apiKey: "test-key", model: "claude-sonnet-5-5", effort: "medium", maxRetries: 0, fetch });
+    const made = await generateKikakusho({ hitokoto: "밥 양을 고른다", theme: "テーマ", lang: "ko" }, model);
+    expect(made.lang).toBe("ko");
+    expect(captured[0].body.system).toEqual([{ type: "text", text: kikakushoSystemPrompt("ko"), cache_control: { type: "ephemeral" } }]);
+
+    reply = JSON.stringify(ja);
+    const translated = await translateKikakusho("밥 양을 고른다", normalizeKikakusho(JSON.parse(JSON.stringify(EXAMPLE_OK))), model);
+    expect(translated.hitokoto).toBe("量を選ぶ");
+    const body = captured[1].body;
+    expect(body.system).toEqual([{ type: "text", text: TRANSLATE_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }]);
+    const format = (body.output_config as { format: { schema: { required: string[] } } }).format;
+    expect(format.schema.required).toContain("hitokoto");
+    // 기획서의 모양은 그대로 (번역의 모양이 섞이지 않아요)
+    await generateKikakusho({ hitokoto: "x", theme: "テーマ" }, model).catch(() => undefined);
+    expect((captured[2].body.output_config as { format: { schema: { required: string[] } } }).format.schema.required).not.toContain("hitokoto");
   });
 
   it("API 가 오류로 답하면 상태 번호만 담은 KikakushoUpstreamError", async () => {

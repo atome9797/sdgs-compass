@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeKikakusho } from "./normalize";
 import { fieldText, renderMarkdown, renderPlainText } from "./render";
-import { AI_ADDED_NOTE, AI_NOTE, EXAMPLE_NO_METHOD, EXAMPLE_OK } from "./rules";
+import { AI_ADDED_MARK, AI_ADDED_NOTE, AI_NOTE, EXAMPLE_NO_METHOD, EXAMPLE_OK } from "./rules";
 
 const HITOKOTO = "ごはんの量を、注文のときに3段階で選べるようにする";
 
@@ -48,5 +48,15 @@ describe("renderMarkdown", () => {
     expect(md.split("\n").slice(0, 3)).toEqual(["| 欄 | 内容 |", "| --- | --- |", `| ひとこと | ${HITOKOTO} |`]);
     expect(md).toContain("| ⑤ まず試す一歩 | A\\|B で1週間試す。 |");
     expect(md.endsWith(AI_NOTE)).toBe(true);
+  });
+});
+
+describe("한국어 기획서의 문장 (12/3)", () => {
+  it("「.」로 끝나면 「。」를 붙이지 않고, 보탠 문장은 문장마다 표시를 붙여 빈칸으로 이어요. 일본어는 그대로", () => {
+    expect(fieldText({ text: "계산할 때 봉투를 거절하면 스탬프를 준다.", added: "" })).toBe("계산할 때 봉투를 거절하면 스탬프를 준다.");
+    expect(fieldText({ text: "스탬프를 준다.", added: "10개를 모으면 음료를 준다. 1.5배 포인트도 준다." })).toBe(
+      `스탬프를 준다. 10개를 모으면 음료를 준다${AI_ADDED_MARK}. 1.5배 포인트도 준다${AI_ADDED_MARK}.`,
+    );
+    expect(fieldText({ text: "スタンプをあげる", added: "10個で飲み物。ポイントも。" })).toBe(`スタンプをあげる。10個で飲み物${AI_ADDED_MARK}。ポイントも${AI_ADDED_MARK}。`);
   });
 });

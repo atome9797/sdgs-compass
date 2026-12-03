@@ -174,6 +174,17 @@ describe("requestKikakusho", () => {
     expect(JSON.parse(calls[1].init?.body ?? "")).toEqual({ hitokoto: HITOKOTO });
   });
 
+  it("한국어 화면(12/3)은 lang: ko 를 같이 보내고, 서버가 ko 로 답하면 view.lang 도 ko. 옛 서버(lang 없음)는 ja", async () => {
+    const { fetchImpl, calls } = fakeFetch(200, okBody({ recorded: false, lang: "ko", draft: { id: "AbCdEfGhIjKlMnOpQrStUv" } }));
+    const outcome = await requestKikakusho(BASE, HITOKOTO, TOKEN, fetchImpl, { preview: true, lang: "ko" });
+    expect(JSON.parse(calls[0].init?.body ?? "")).toEqual({ hitokoto: HITOKOTO, preview: true, lang: "ko" });
+    expect(outcome.ok && outcome.value.lang).toBe("ko");
+    await requestKikakusho(BASE, HITOKOTO, TOKEN, fetchImpl, { preview: true, lang: "ja" });
+    expect(JSON.parse(calls[1].init?.body ?? "")).toEqual({ hitokoto: HITOKOTO, preview: true });
+    expect(parseKikakushoView(okBody())!.lang).toBe("ja");
+    expect(parseKikakushoView(okBody({ lang: "fr" }))!.lang).toBe("ja");
+  });
+
   it("비었거나 너무 길거나 로그인하지 않았으면 보내지 않아요", async () => {
     const { fetchImpl, calls } = fakeFetch(200, okBody());
     expect(await requestKikakusho(BASE, "  ", TOKEN, fetchImpl)).toEqual({ ok: false, failure: { kind: "invalid" } });

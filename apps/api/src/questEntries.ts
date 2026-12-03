@@ -1,19 +1,23 @@
 // 퀘스트 응모 기록 (db/quest.sql): 웹의 버튼으로 만든 한마디 · 기획서를 Google 로그인한 사람과 함께 남겨요.
 // 입상 연락에만 써요. 서버의 DB 세션은 읽기 전용이라, 여기서만 BEGIN READ WRITE 로 트랜잭션을 열어 써요.
 // 값은 모두 자리표($1 …)로 넘겨요.
-import type { EditedKikakusho } from "./kikakusho/edits";
-import type { Kikakusho } from "./kikakusho/normalize";
 import type { GoogleUser } from "./kikakusho/googleAuth";
+import type { RecordedKikakusho } from "./kikakusho/translate";
 
 export interface QuestEntry {
   readonly entrant: GoogleUser;
   readonly theme: string;
   /** 연락처를 가린 뒤의 한마디 */
   readonly hitokoto: string;
-  /** 본인이 확인 화면에서 고쳤으면 edited(고친 칸) · original(고치기 전의 AI 의 칸)도 함께 남아요 (kikakusho/edits.ts) */
-  readonly kikakusho: Kikakusho | EditedKikakusho;
+  /**
+   * 본인이 확인 화면에서 고쳤으면 edited(고친 칸) · original(고치기 전의 AI 의 칸)도 함께 남아요 (kikakusho/edits.ts).
+   * 한국어 화면에서 만든 기획서는 일본어 번역이 본문, 한국어 원문이 source 예요 (kikakusho/translate.ts)
+   */
+  readonly kikakusho: RecordedKikakusho;
   readonly plainText: string | null;
   readonly rulesVersion: string;
+  /** 응모자가 본 기획서의 말. 한국어(ko)면 남길 때 일본어로 번역해요. 없으면 일본어 */
+  readonly lang?: "ko";
 }
 
 export interface EntryStore {

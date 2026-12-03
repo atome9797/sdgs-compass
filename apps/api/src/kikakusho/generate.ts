@@ -5,7 +5,7 @@ import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import type { KikakushoEffort } from "./config";
 import { type Kikakusho, KikakushoFormatError, normalizeKikakusho, refusedKikakusho } from "./normalize";
 import { renderMarkdown, renderPlainText } from "./render";
-import { KIKAKUSHO_SCHEMA, KIKAKUSHO_SYSTEM_PROMPT, MAX_HITOKOTO_LENGTH, MAX_THEME_LENGTH, RULES_VERSION, buildUserMessage } from "./rules";
+import { KIKAKUSHO_SCHEMA, MAX_HITOKOTO_LENGTH, MAX_THEME_LENGTH, type OutputLang, RULES_VERSION, buildUserMessage, kikakushoSystemPrompt, outputLangOf } from "./rules";
 import { type ScrubbedKind, scrubPersonalInfo } from "./scrub";
 
 export interface KikakushoUsage {
@@ -23,14 +23,23 @@ export interface ModelResult {
   readonly usage: KikakushoUsage;
 }
 
+/** AI 에 보내는 것. schema 가 없으면 기획서의 모양(KIKAKUSHO_SCHEMA), 있으면 그 모양으로 받아요 (번역 · translate.ts) */
+export interface ModelPrompt {
+  readonly system: string;
+  readonly user: string;
+  readonly schema?: Record<string, unknown>;
+}
+
 /** AI 를 부르는 창구. 운영에서는 Claude API, 시험에서는 가짜를 끼워요 */
 export interface KikakushoModel {
-  generate(prompt: { readonly system: string; readonly user: string }): Promise<ModelResult>;
+  generate(prompt: ModelPrompt): Promise<ModelResult>;
 }
 
 export interface KikakushoRequest {
   readonly hitokoto: string;
   readonly theme: string;
+  /** 기획서를 쓰는 말 (없으면 일본어). 한국어 화면은 ko */
+  readonly lang?: OutputLang;
 }
 
 export interface KikakushoResult {
@@ -43,6 +52,8 @@ export interface KikakushoResult {
   readonly plainText: string | null;
   /** 견본과 같은 표 (대상일 때만) */
   readonly markdown: string | null;
+  /** 기획서를 쓴 말 */
+  readonly lang: OutputLang;
   readonly model: string;
   readonly rulesVersion: string;
   readonly usage: KikakushoUsage;
@@ -88,8 +99,18 @@ export function createClaudeModel(options: {
 }): KikakushoModel {
   const client = new Anthropic({ apiKey: options.apiKey, timeout: options.timeoutMs ?? 60_000, maxRetries: options.maxRetries ?? 2, fetch: options.fetch });
   const format = jsonSchemaOutputFormat(KIKAKUSHO_SCHEMA);
+  const formats = new Map<Record<string, unknown>, ReturnType<typeof jsonSchemaOutputFormat>>();
+  const formatOf = (schema: Record<string, unknown> | undefined) => {
+    if (schema === undefined) return format;
+    let found = formats.get(schema);
+    if (found === undefined) {
+      found = jsonSchemaOutputFormat(schema as Parameters<typeof jsonSchemaOutputFormat>[0]);
+      formats.set(schema, found);
+    }
+    return found;
+  };
   return {
-    async generate({ system, user }) {
+    async generate({ system, user, schema }) {
       let message;
       try {
         message = await client.messages.parse({
@@ -98,7 +119,7 @@ export function createClaudeModel(options: {
           // 규칙(system)은 매번 같아서, 여러 건을 이어서 만들 때는 캐시에서 읽어요
           system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
           messages: [{ role: "user", content: user }],
-          output_config: { format, effort: options.effort },
+          output_config: { format: formatOf(schema), effort: options.effort },
         });
       } catch (error) {
         // SDK 의 오류는 상태 번호만 남겨서 넘겨요 (요청 내용은 싣지 않아요)
@@ -125,7 +146,7 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-export function checkKikakushoRequest(input: { readonly hitokoto?: unknown; readonly theme?: unknown }): KikakushoRequest {
+export function checkKikakushoRequest(input: { readonly hitokoto?: unknown; readonly theme?: unknown; readonly lang?: unknown }): KikakushoRequest {
   if (typeof input.hitokoto !== "string") throw new KikakushoInputError("hitokoto must be a string");
   if (typeof input.theme !== "string") throw new KikakushoInputError("theme must be a string");
   const hitokoto = oneLine(input.hitokoto);
@@ -134,13 +155,13 @@ export function checkKikakushoRequest(input: { readonly hitokoto?: unknown; read
   if (theme === "") throw new KikakushoInputError("theme is empty");
   if (hitokoto.length > MAX_HITOKOTO_LENGTH) throw new KikakushoInputError(`hitokoto must be at most ${MAX_HITOKOTO_LENGTH} characters`);
   if (theme.length > MAX_THEME_LENGTH) throw new KikakushoInputError(`theme must be at most ${MAX_THEME_LENGTH} characters`);
-  return { hitokoto, theme };
+  return { hitokoto, theme, lang: outputLangOf(input.lang) };
 }
 
 export async function generateKikakusho(request: KikakushoRequest, model: KikakushoModel): Promise<KikakushoResult> {
-  const { hitokoto, theme } = checkKikakushoRequest(request);
+  const { hitokoto, theme, lang = "ja" } = checkKikakushoRequest(request);
   const scrubbed = scrubPersonalInfo(hitokoto);
-  const result = await model.generate({ system: KIKAKUSHO_SYSTEM_PROMPT, user: buildUserMessage(theme, scrubbed.text) });
+  const result = await model.generate({ system: kikakushoSystemPrompt(lang), user: buildUserMessage(theme, scrubbed.text) });
 
   let kikakusho: Kikakusho;
   if (result.stopReason === "refusal") {
@@ -162,6 +183,7 @@ export async function generateKikakusho(request: KikakushoRequest, model: Kikaku
     maskedInInput: scrubbed.removed,
     plainText: renderPlainText(scrubbed.text, kikakusho),
     markdown: renderMarkdown(scrubbed.text, kikakusho),
+    lang,
     model: result.model,
     rulesVersion: RULES_VERSION,
     usage: result.usage,

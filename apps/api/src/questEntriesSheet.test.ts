@@ -220,6 +220,7 @@ function load(options: { token?: string | null; book?: FakeBook; lock?: boolean;
       }),
     },
     LockService: { getScriptLock: () => ({ tryLock: () => options.lock !== false, releaseLock: () => (released += 1) }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => "operator@example.com" }) },
     Utilities: {
       sleep: (ms: number) => sleeps.push(ms),
       formatDate: (_date: Date, zone: string, pattern: string) => {
@@ -439,7 +440,7 @@ describe("quest-entries.gs (Apps Script)", () => {
 
     script.call("onOpen");
     expect(script.menu.title).toBe("SDGsコンパス");
-    expect(script.menu.items.map(([, fn]) => fn)).toEqual(["refreshEntries", "setupAutoRefresh", "stopAutoRefresh", "startReceipts", "sendReceiptsToEarlier", "stopReceipts"]);
+    expect(script.menu.items.map(([, fn]) => fn)).toEqual(["refreshEntries", "setupAutoRefresh", "stopAutoRefresh", "startReceipts", "sendReceiptsToEarlier", "stopReceipts", "previewAwards", "sendAwardSamples", "sendAwards", "writeAwardCodes"]);
     for (const [, fn] of script.menu.items) expect(typeof script.context[fn]).toBe("function");
   });
 });
@@ -592,5 +593,154 @@ describe("quest-entries.gs 受付メール", () => {
     expect(script.mails.map((m) => m.to)).toEqual([a.email]);
     expect(receiptOf(script, a.id)).toBe(`送信済み ${NOW_JST}`);
     expect(receiptOf(script, b.id)).toBe("");
+  });
+});
+
+describe("quest-entries.gs 入賞メール", () => {
+  const JUDGE = "審査用（Web＋Instagram）";
+  const JUDGE_HEADER = ["経路", "応募者コード", "運営メモ", "応募日時（日本時間）", "AIの判定（参考）", "ひとこと", "面白さ（1〜5）", "効果（1〜5）", "試しやすさ（1〜5）", "合計", "順位", "入賞", "審査メモ", "① だれが困っている？", "② 何に困っている？（いまはどうしている？）", "③ ひとことで言うと？"];
+  const CODE = HEADER.indexOf("応募者コード");
+
+  /** 応募一覧을 채우고(운영팀 메모까지), 「審査用」 탭에 優秀賞을 적어요. 사람 · 메일은 모두 가짜 */
+  function setup(options: { shipTo?: string; confirm?: boolean } = {}) {
+    const script = load({ confirm: options.confirm });
+    if (options.shipTo) script.properties.set("AWARD_SHIP_TO", options.shipTo);
+    const person = (code: string, name: string, email: string) => ({ entrant: code, entrantId: `p-${code}`, name, email });
+    const rows = [
+      entry("二回目", person("BBB222", "二回 さん", "twice@example.com")),
+      entry("一位のひとこと", person("AAA111", "一位 さん", "first@example.com")),
+      entry("二回目の前", person("BBB222", "二回 さん", "twice@example.com")),
+      entry("ふつう", person("CCC333", "ふつう さん", "plain@example.com")),
+      entry("運営のテスト", person("DDD444", "運営", "team@example.com")),
+      entry("チームの応募", person("EEE555", "チーム", "member@example.com")),
+      entry("早すぎ", { ...person("FFF666", "早い さん", "early@example.com"), createdAt: new Date("2026-11-27T00:00:00Z") }),
+      entry("メールなし", person("GGG777", "", "")),
+    ];
+    script.replies.push({ code: 200, body: tableOf(rows) });
+    script.call("refreshEntries");
+    const sheet = script.book.sheets[0];
+    sheet.shown().forEach((line, i) => {
+      if (line[CODE] === "DDD444") sheet.set(i + 1, 1, "テスト");
+      if (line[CODE] === "EEE555") sheet.set(i + 1, 1, "送らない（チーム）");
+    });
+    const judge = new FakeSheet(JUDGE);
+    judge.set(1, 1, "審査用一覧");
+    JUDGE_HEADER.forEach((name, i) => judge.set(2, i + 1, name));
+    const judged = (row: number, code: string, award: string, memo: string, idea: string) => {
+      judge.set(row, 2, code);
+      judge.set(row, 12, award);
+      judge.set(row, 13, memo);
+      judge.set(row, 16, idea);
+    };
+    judged(3, "BBB222", "優秀賞", "buøy 2位（12/4・No.10）：こういう未来を期待。", "二回目のアイデア");
+    judged(4, "AAA111", "優秀賞", "buøy 1位（12/4・No.11）：ナイスアイディア", "一位のアイデア");
+    judged(5, "CCC333", "", "", "ふつうのアイデア");
+    judged(6, "IG-01", "優秀賞", "buøy 3位：インスタの人", "インスタのアイデア");
+    script.book.sheets.push(judge);
+    return script;
+  }
+
+  it("送り先を確かめる: 優秀賞은 「審査用」의 入賞, 奨励賞은 受付期間 안의 나머지 전원. 한 사람에 한 명 · 메모로 빼기 · 메일 없음은 따로. 보내지 않아요", () => {
+    const script = setup();
+    script.call("previewAwards");
+    expect(script.mails).toEqual([]);
+    const text = script.alerts[0];
+    expect(text).toContain("優秀賞 2人：AAA111 一位 さん（1位）、BBB222 二回 さん（2位）");
+    expect(text).toContain("奨励賞 1人：CCC333 ふつう さん");
+    expect(text).toContain("送らない（運営メモ）2人：");
+    expect(text).toContain("DDD444 運営");
+    expect(text).toContain("EEE555 チーム");
+    expect(text).toContain("メールがない 2人（別に連絡）：GGG777、IG-01（3位）");
+    expect(text).toContain("送信済み 0人：なし");
+    expect(text).not.toContain("FFF666");
+    expect(text).toContain("（スクリプト プロパティ AWARD_SHIP_TO が空なので）このメールへの返信");
+    // 메일 주소는 보여 주지 않아요
+    expect(text).not.toContain("@example.com");
+  });
+
+  it("보내기: OK 면 한 사람에 한 통. 優秀賞은 순위 · 코멘트 · 아이디어, 받을 곳은 AWARD_SHIP_TO 로. 다시 눌러도 두 번 보내지 않아요", () => {
+    const script = setup({ shipTo: "prize@example.com" });
+    script.call("sendAwards");
+    expect(script.mails.map((m) => [m.to, m.subject])).toEqual([
+      ["first@example.com", "【SDGsコンパス】ひとことクエスト #01 優秀賞のお知らせ"],
+      ["twice@example.com", "【SDGsコンパス】ひとことクエスト #01 優秀賞のお知らせ"],
+      ["plain@example.com", "【SDGsコンパス】ひとことクエスト #01 奨励賞のお知らせ"],
+    ]);
+    for (const m of script.mails) expect(m.name).toBe("SDGsコンパス");
+
+    const first = script.mails[0].body;
+    expect(first.startsWith("一位 さん")).toBe(true);
+    expect(first).toContain("■ あなたのアイデア\n一位のアイデア");
+    expect(first).toContain("選んでいただきました（1位）。");
+    expect(first).toContain("「ナイスアイディア」");
+    expect(first).toContain("・宛先：prize@example.com");
+    expect(first).toContain("・件名：ひとことクエスト #01 賞品のお届け先（AAA111）");
+    expect(first).toContain("・本文：お名前、住所（郵便番号から）、電話番号");
+    expect(first).toContain("応募者コード：AAA111");
+    expect(first).toContain("このメールに返信して一言お知らせください");
+    expect(first).not.toContain("BBB222");
+    expect(first).not.toContain("twice@example.com");
+
+    const plain = script.mails[2].body;
+    expect(plain).toContain("参加してくださった皆さま全員に、奨励賞をお贈りすることにしました");
+    expect(plain).toContain("キーホルダー");
+    expect(plain).not.toContain("コメント");
+    expect(plain).toContain("応募者コード：CCC333");
+    expect(script.alerts.at(-1)).toBe("入賞メールを 3人に送りました。");
+
+    // 회사에 넘기는 표: 코드 · 상 · 보냈는지만 (이름 · 메일은 없어요)
+    const codes = script.book.getSheetByName("入賞者コード（賞品の確認用）")!.shown();
+    expect(codes).toEqual([
+      ["応募者コード", "賞", "入賞メール"],
+      ["AAA111", "優秀賞", "送信済み"],
+      ["BBB222", "優秀賞", "送信済み"],
+      ["CCC333", "奨励賞", "送信済み"],
+    ]);
+
+    // 다시 눌러도 보낼 사람이 없어요
+    script.call("sendAwards");
+    expect(script.mails).toHaveLength(3);
+    expect(script.alerts.at(-1)).toContain("送る人はいません。");
+    expect(script.alerts.at(-1)).toContain("送信済み 3人");
+  });
+
+  it("취소하면 아무것도 보내지 않아요", () => {
+    const script = setup({ confirm: false });
+    script.call("sendAwards");
+    expect(script.alerts[0]).toContain("入賞メールを送りますか？");
+    expect(script.mails).toEqual([]);
+    expect(script.properties.get("AWARD_STATE")).toBeUndefined();
+  });
+
+  it("오늘의 한도 · 실패는 남기지 않고, 다시 누르면 그 사람에게만", () => {
+    const script = setup();
+    script.mail.quota = 1;
+    script.call("sendAwards");
+    expect(script.mails.map((m) => m.to)).toEqual(["first@example.com"]);
+    expect(script.alerts.at(-1)).toContain("送れなかった人（もう一度押すと、その人にだけ送ります）：BBB222（今日の上限）、CCC333（今日の上限）");
+    script.mail.quota = 100;
+    script.call("sendAwards");
+    expect(script.mails.map((m) => m.to)).toEqual(["first@example.com", "twice@example.com", "plain@example.com"]);
+  });
+
+  it("見本: 이 계정에만 2통 (優秀賞 · 奨励賞). 응모자에게는 보내지 않고 기록도 남기지 않아요. 받을 곳이 비어 있으면 답장해 달라고", () => {
+    const script = setup();
+    script.call("sendAwardSamples");
+    expect(script.mails.map((m) => [m.to, m.subject])).toEqual([
+      ["operator@example.com", "（見本）【SDGsコンパス】ひとことクエスト #01 優秀賞のお知らせ"],
+      ["operator@example.com", "（見本）【SDGsコンパス】ひとことクエスト #01 奨励賞のお知らせ"],
+    ]);
+    expect(script.mails[0].body.startsWith("（見本） さん")).toBe(true);
+    expect(script.mails[0].body).toContain("（1位）");
+    expect(script.mails[0].body).toContain("このメールに返信して、お名前・住所（郵便番号から）・電話番号を教えてください。");
+    expect(script.mails[0].body).not.toContain("一位 さん");
+    expect(script.properties.get("AWARD_STATE")).toBeUndefined();
+  });
+
+  it("「審査用」 탭이 없으면 알려요", () => {
+    const script = load();
+    script.replies.push({ code: 200, body: tableOf([entry("ひとこと")]) });
+    script.call("refreshEntries");
+    expect(() => script.call("previewAwards")).toThrow("「審査用（Web＋Instagram）」のシートがありません");
   });
 });

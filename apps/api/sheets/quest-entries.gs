@@ -6,6 +6,7 @@
 // - 보내는 사람은 이 스크립트를 설치한(트리거를 만든) Google 계정이에요. 응모자에게 그 주소가 보여요
 // - 켜기 전에 들어온 응모에는 보내지 않아요 (메뉴의 「開始前の応募者にも送る」로만). 運営メモ에 「テスト」 · 「送らない」가 있으면 보내지 않아요
 // - 보낸 응모는 스크립트 속성(RECEIPT_STATE)에 응모 ID 로 남겨요 → 두 번 보내지 않아요. 맨 뒤 「受付メール」 열에 보여요
+// 「入賞メール」(2026-12-04 추가): 「審査用（Web＋Instagram）」 탭의 「入賞」과 맞춰, 優秀賞 · 奨励賞 메일을 한 사람에 한 통 보내요 (메뉴에서 · 아래 「入賞メール」)
 // 설치 · 쓰는 법: docs/ai-kikakusho.md 의 「응모 목록을 구글 스프레드시트로 보기」
 // - 관리자 토큰은 코드에 적지 않아요: [프로젝트 설정] → [스크립트 속성] 의 ADMIN_API_TOKEN 에서 읽어요
 // - 이름 · 메일이 들어 있어요. 운영팀 밖으로는 공유하지 않아요 (입상 연락 · 상품 안내에만. 2027-01-31 까지 지워요)
@@ -50,6 +51,11 @@ function onOpen() {
     .addItem('受付メールをはじめる（これからの応募）', 'startReceipts')
     .addItem('開始前の応募者にも受付メールを送る', 'sendReceiptsToEarlier')
     .addItem('受付メールを止める', 'stopReceipts')
+    .addSeparator()
+    .addItem('入賞メール：送り先を確かめる（送らない）', 'previewAwards')
+    .addItem('入賞メール：見本を自分に送る', 'sendAwardSamples')
+    .addItem('入賞メールを送る（優秀賞・奨励賞）', 'sendAwards')
+    .addItem('入賞者コードの一覧を作る（賞品の確認用）', 'writeAwardCodes')
     .addToUi();
 }
 
@@ -221,6 +227,309 @@ function sendReceipts_(table, memos) {
     else result[id] = '';
   });
   return result;
+}
+
+// ───────────── 入賞メール (2026-12-04 추가) ─────────────
+// 「審査用（Web＋Instagram）」 탭의 「入賞」이 「優秀賞」인 응모자 → 優秀賞 메일. 受付期間 안에 응모한 나머지 사람 모두 → 奨励賞 메일
+// (奨励賞은 참가자 전원에게 주기로 했어요. 2026-12-04 운영팀 결정)
+// - 한 사람에게 한 통이에요 (응모자 코드로 묶어요). 그 사람의 응모 중 하나라도 運営メモ에 「テスト」 · 「送らない」가 있으면 보내지 않아요
+// - 보낸 사람은 스크립트 속성(AWARD_STATE)에 응모자 코드로 남겨요 → 두 번 보내지 않아요
+// - 상품 받을 곳(이름 · 주소 · 전화번호)은 스크립트 속성 AWARD_SHIP_TO 의 주소(상품을 보내 주는 회사)로 직접 보내 달라고 써요.
+//   비어 있으면 이 메일에 답장해 달라고 써요. 회사의 주소는 코드에 적지 않아요
+// - 応募一覧은 지금 시트에 있는 그대로 읽어요 (먼저 「いま更新する」). 메일이 없는 응모(Instagram 등)에는 보내지 않아요 → 따로 연락
+const JUDGE_SHEET_NAME = '審査用（Web＋Instagram）';
+const AWARD_TOP = '優秀賞';
+const AWARD_ALL = '奨励賞';
+const AWARD_STATE_PROPERTY = 'AWARD_STATE';
+const AWARD_SHIP_TO_PROPERTY = 'AWARD_SHIP_TO';
+const AWARD_REPLY_BY = '12月11日（金）';
+/** 賞品을 보내는 회사에 넘기는 목록: 응모자 코드 · 상만 (이름 · 메일은 넣지 않아요) */
+const AWARD_CODES_SHEET_NAME = '入賞者コード（賞品の確認用）';
+const AWARD_SUBJECT = {
+  優秀賞: '【SDGsコンパス】ひとことクエスト #01 優秀賞のお知らせ',
+  奨励賞: '【SDGsコンパス】ひとことクエスト #01 奨励賞のお知らせ',
+};
+const AWARD_PRIZE = {
+  優秀賞: 'buøyのペンスタンド（海に流れ着いたプラスチックごみから生まれた製品です）',
+  奨励賞: 'buøyのキーホルダー「Ocean Star」（海に流れ着いたプラスチックごみから生まれた製品です）',
+};
+const AWARD_RESULT_LINE = '5日間で18件のアイデアが集まり、賞品のメーカーのbuøy株式会社に選考をお願いして、優秀賞の3件が決まりました。';
+
+/** 送り先を確かめるだけ (보내지 않아요) */
+function previewAwards() {
+  SpreadsheetApp.getUi().alert(awardSummary_(awardPlan_(), '入賞メールの送り先（まだ送っていません）'));
+}
+
+/** 見本 2통(優秀賞 · 奨励賞)을 이 스크립트를 동작시키는 계정에만 보내요. 응모자에게는 보내지 않아요 */
+function sendAwardSamples() {
+  const plan = awardPlan_();
+  const me = String(Session.getEffectiveUser().getEmail() || '').trim();
+  if (me.indexOf('@') < 1) throw new Error('このアカウントのメールアドレスがわかりません');
+  const shipTo = shipTo_();
+  const top = plan.top[0] || { code: 'ABC123', rank: 1, comment: '（buøyさんのコメント）', idea: '（あなたのアイデア）' };
+  const all = plan.all[0] || { code: 'ABC123' };
+  [
+    { code: top.code, name: '（見本）', email: me, award: AWARD_TOP, rank: top.rank, comment: top.comment, idea: top.idea },
+    { code: all.code, name: '（見本）', email: me, award: AWARD_ALL },
+  ].forEach(function (person) {
+    const mail = awardMail_(person, shipTo);
+    MailApp.sendEmail({ to: me, subject: '（見本）' + mail.subject, body: mail.body, name: RECEIPT_SENDER_NAME });
+  });
+  SpreadsheetApp.getUi().alert('見本を2通（' + AWARD_TOP + '・' + AWARD_ALL + '）、このアカウントに送りました。応募者には送っていません。');
+}
+
+/** 入賞メールを送る: 누구에게 보내는지 보여 주고, OK 면 아직 보내지 않은 사람에게만 */
+function sendAwards() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30 * 1000)) return;
+  try {
+    const ui = SpreadsheetApp.getUi();
+    const plan = awardPlan_();
+    const targets = plan.top.concat(plan.all);
+    if (targets.length === 0) {
+      ui.alert(awardSummary_(plan, '送る人はいません。'));
+      return;
+    }
+    const answer = ui.alert(awardSummary_(plan, '入賞メールを送りますか？（送り元：このスクリプトを動かしているGoogleアカウント）'), ui.ButtonSet.OK_CANCEL);
+    if (answer !== ui.Button.OK) return;
+    const state = awardState_();
+    const shipTo = shipTo_();
+    const failed = [];
+    let sent = 0;
+    targets.forEach(function (person) {
+      if (state[person.code]) return;
+      if (MailApp.getRemainingDailyQuota() < 1) {
+        failed.push(person.code + '（今日の上限）');
+        return;
+      }
+      try {
+        const mail = awardMail_(person, shipTo);
+        MailApp.sendEmail({ to: mail.to, subject: mail.subject, body: mail.body, name: RECEIPT_SENDER_NAME });
+        state[person.code] = person.award + ' 送信済み ' + nowJst_();
+        sent += 1;
+      } catch (error) {
+        // 남기지 않아요 → 다시 누르면 그 사람에게만 다시 보내요
+        failed.push(person.code + '：' + messageOf_(error));
+      }
+    });
+    if (sent > 0) PropertiesService.getScriptProperties().setProperty(AWARD_STATE_PROPERTY, JSON.stringify(state));
+    if (sent > 0) writeAwardCodes();
+    ui.alert('入賞メールを ' + sent + '人に送りました。' + (failed.length > 0 ? '\n送れなかった人（もう一度押すと、その人にだけ送ります）：' + failed.join('、') : ''));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 「入賞者コード（賞品の確認用）」 탭: 응모자 코드 · 상 · 메일을 보냈는지. 이름 · 메일은 넣지 않아요.
+ * 상품을 보내는 회사에는 이 표만 넘겨요 → 받은 메일 제목의 코드와 맞춰 봐요 (입상자가 아닌 사람 · 두 번 받는 것을 막아요)
+ */
+function writeAwardCodes() {
+  const plan = awardPlan_();
+  const state = awardState_();
+  const people = plan.top.concat(plan.all, plan.sent);
+  people.sort(function (a, b) {
+    const award = (a.award === AWARD_TOP ? 0 : 1) - (b.award === AWARD_TOP ? 0 : 1);
+    return award !== 0 ? award : (a.rank || 99) - (b.rank || 99);
+  });
+  const values = [['応募者コード', '賞', '入賞メール']].concat(
+    people.map(function (p) {
+      return [asText_(p.code), asText_(p.award), state[p.code] ? '送信済み' : 'まだ'];
+    }),
+  );
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = book.getSheetByName(AWARD_CODES_SHEET_NAME) || book.insertSheet(AWARD_CODES_SHEET_NAME, book.getSheets().length);
+  const lastRow = sheet.getLastRow();
+  ensureSize_(sheet, values.length, 3);
+  sheet.getRange(1, 1, values.length, 3).setValues(values);
+  if (lastRow > values.length) sheet.getRange(values.length + 1, 1, lastRow - values.length, 3).clearContent();
+}
+
+/** 審査用 탭과 応募一覧을 맞춰 봐요 → 사람마다 하나 { top, all, skipped, noMail, sent } */
+function awardPlan_() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const judge = book.getSheetByName(JUDGE_SHEET_NAME);
+  if (!judge) throw new Error('「' + JUDGE_SHEET_NAME + '」のシートがありません');
+  const entries = book.getSheetByName(SHEET_NAME);
+  if (!entries) throw new Error('「' + SHEET_NAME + '」のシートがありません。先に「いま更新する」を押してください');
+  const winners = topWinners_(judge);
+  const found = peopleOf_(entries);
+  const state = awardState_();
+  const plan = { top: [], all: [], skipped: [], noMail: [], sent: [] };
+  found.order.forEach(function (code) {
+    const person = found.people[code];
+    const winner = winners[code];
+    if (!person.inPeriod && !winner) return;
+    if (person.skip) return plan.skipped.push(person);
+    if (person.email.indexOf('@') < 1) return plan.noMail.push(person);
+    person.award = winner ? AWARD_TOP : AWARD_ALL;
+    if (winner) {
+      person.rank = winner.rank;
+      person.comment = winner.comment;
+      person.idea = winner.idea;
+    }
+    if (state[code]) return plan.sent.push(person);
+    (winner ? plan.top : plan.all).push(person);
+  });
+  // 優秀賞인데 応募一覧에 없는 사람 (Instagram 의 응모 등) → 따로 연락
+  Object.keys(winners).forEach(function (code) {
+    if (!found.people[code]) plan.noMail.push({ code: code, name: '', email: '', award: AWARD_TOP, rank: winners[code].rank });
+  });
+  plan.top.sort(function (a, b) {
+    return (a.rank || 99) - (b.rank || 99);
+  });
+  return plan;
+}
+
+/** 「審査用」 탭: 「入賞」이 優秀賞인 응모자 코드 → { rank, comment, idea }. 순위 · 코멘트는 「審査メモ」의 「… 1位 …：コメント」 에서 읽어요 */
+function topWinners_(sheet) {
+  const winners = {};
+  const values = tableValues_(sheet);
+  if (values.length === 0) return winners;
+  const header = values[0];
+  const codeAt = header.indexOf('応募者コード');
+  const awardAt = header.indexOf('入賞');
+  const memoAt = header.indexOf('審査メモ');
+  const hitokotoAt = header.indexOf('ひとこと');
+  let ideaAt = -1;
+  header.forEach(function (name, i) {
+    if (ideaAt < 0 && String(name).indexOf('③') === 0) ideaAt = i;
+  });
+  if (codeAt < 0 || awardAt < 0) throw new Error('「' + JUDGE_SHEET_NAME + '」の見出しが足りません（応募者コード・入賞）');
+  for (let i = 1; i < values.length; i += 1) {
+    const row = values[i];
+    const code = String(row[codeAt] || '').trim();
+    if (code === '' || String(row[awardAt]).trim() !== AWARD_TOP) continue;
+    const memo = memoAt >= 0 ? String(row[memoAt] || '') : '';
+    const rank = memo.match(/([0-9]+)位/);
+    const colon = memo.indexOf('：');
+    const idea = (ideaAt >= 0 && String(row[ideaAt] || '').trim()) || (hitokotoAt >= 0 && String(row[hitokotoAt] || '').trim()) || '';
+    winners[code] = { rank: rank ? Number(rank[1]) : 0, comment: colon >= 0 ? memo.slice(colon + 1).trim() : '', idea: idea };
+  }
+  return winners;
+}
+
+/** 「応募一覧」: 응모자 코드마다 이름 · 메일(새것부터 처음 나온 것) · 受付期間 안의 응모가 있는지 · 運営メモ로 빼는지 */
+function peopleOf_(sheet) {
+  const people = {};
+  const order = [];
+  const values = tableValues_(sheet);
+  if (values.length === 0) return { people: people, order: order };
+  const header = values[0];
+  const at = function (name) {
+    return header.indexOf(name);
+  };
+  const memoAt = at(MEMO_HEADER);
+  const periodAt = at('受付期間');
+  const nameAt = at('名前');
+  const mailAt = at('メール');
+  const codeAt = at('応募者コード');
+  if (periodAt < 0 || mailAt < 0 || codeAt < 0) throw new Error('「' + SHEET_NAME + '」の見出しが足りません（受付期間・メール・応募者コード）');
+  for (let i = 1; i < values.length; i += 1) {
+    const row = values[i];
+    const code = String(row[codeAt] || '').trim();
+    if (code === '') continue;
+    let person = people[code];
+    if (!person) {
+      person = { code: code, name: '', email: '', inPeriod: false, skip: false };
+      people[code] = person;
+      order.push(code);
+    }
+    if (memoAt >= 0 && skippedByMemo_(row[memoAt])) person.skip = true;
+    if (String(row[periodAt]) === '○') person.inPeriod = true;
+    const email = String(row[mailAt] || '').trim();
+    if (person.email === '' && email.indexOf('@') > 0) person.email = email;
+    if (person.name === '' && nameAt >= 0) person.name = String(row[nameAt] || '').trim();
+  }
+  return { people: people, order: order };
+}
+
+/** 2행 머리글부터 끝까지 (보이는 값) */
+function tableValues_(sheet) {
+  const lastRow = sheet.getLastRow();
+  const lastColumn = sheet.getLastColumn();
+  if (lastRow <= HEADER_ROW || lastColumn === 0) return [];
+  return sheet.getRange(HEADER_ROW, 1, lastRow - HEADER_ROW + 1, lastColumn).getDisplayValues();
+}
+
+function awardState_() {
+  const raw = PropertiesService.getScriptProperties().getProperty(AWARD_STATE_PROPERTY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (error) {
+    return {};
+  }
+}
+
+function shipTo_() {
+  const value = String(PropertiesService.getScriptProperties().getProperty(AWARD_SHIP_TO_PROPERTY) || '').trim();
+  return value.indexOf('@') > 0 ? value : '';
+}
+
+/** 누구에게 · 몇 명인지 (이름은 운영팀에게만 보여요) */
+function awardSummary_(plan, title) {
+  const list = function (people) {
+    if (people.length === 0) return 'なし';
+    return people
+      .map(function (p) {
+        return p.code + (p.name ? ' ' + p.name : '') + (p.award === AWARD_TOP && p.rank ? '（' + p.rank + '位）' : '');
+      })
+      .join('、');
+  };
+  const shipTo = shipTo_();
+  return [
+    title,
+    '',
+    AWARD_TOP + ' ' + plan.top.length + '人：' + list(plan.top),
+    AWARD_ALL + ' ' + plan.all.length + '人：' + list(plan.all),
+    '送らない（運営メモ）' + plan.skipped.length + '人：' + list(plan.skipped),
+    'メールがない ' + plan.noMail.length + '人（別に連絡）：' + list(plan.noMail),
+    '送信済み ' + plan.sent.length + '人：' + list(plan.sent),
+    '',
+    '賞品のお届け先の送り先：' + (shipTo ? shipTo : '（スクリプト プロパティ ' + AWARD_SHIP_TO_PROPERTY + ' が空なので）このメールへの返信'),
+  ].join('\n');
+}
+
+/** 入賞メール의 받는 사람 · 제목 · 본문 (그 사람의 것만 넣어요) */
+function awardMail_(person, shipTo) {
+  const top = person.award === AWARD_TOP;
+  const lines = [];
+  lines.push((person.name || '応募者') + ' さん', '');
+  lines.push('SDGsコンパスの「ひとことクエスト #01」にご応募いただき、ありがとうございました。');
+  if (top) {
+    lines.push('あなたのアイデアが、' + AWARD_TOP + 'に選ばれました。おめでとうございます！', '');
+    if (person.idea) lines.push('■ あなたのアイデア', person.idea, '');
+    lines.push('■ 選考');
+    lines.push('賞品のメーカーのbuøy株式会社に、応募の中から選んでいただきました' + (person.rank ? '（' + person.rank + '位）' : '') + '。');
+    if (person.comment) lines.push('buøyさんからのコメント：', '「' + person.comment + '」');
+    lines.push('');
+  } else {
+    lines.push(AWARD_RESULT_LINE);
+    lines.push('そして、参加してくださった皆さま全員に、' + AWARD_ALL + 'をお贈りすることにしました。おめでとうございます！', '');
+  }
+  lines.push('■ 賞品', AWARD_PRIZE[person.award], '');
+  lines.push('■ 賞品のお届け先を教えてください（' + AWARD_REPLY_BY + 'まで）');
+  if (shipTo) {
+    lines.push('賞品は、buøy株式会社から直接お送りします。次のとおり、buøy株式会社へメールでお送りください。');
+    lines.push('・宛先：' + shipTo);
+    lines.push('・件名：ひとことクエスト #01 賞品のお届け先（' + person.code + '）');
+    lines.push('・本文：お名前、住所（郵便番号から）、電話番号');
+    lines.push('送っていただくのは、この3つだけです。賞品の発送のためだけに使われます。');
+  } else {
+    lines.push('このメールに返信して、お名前・住所（郵便番号から）・電話番号を教えてください。');
+    lines.push('いただいた情報は、賞品の発送のためだけに使い、発送をお願いするbuøy株式会社にお伝えします。');
+  }
+  lines.push('18歳未満の方は、保護者の方の同意を得てから送ってください。', '');
+  lines.push('■ 発表について');
+  lines.push('12月5日の専大ベンチャービジネスコンテストで、今回の結果を紹介します。お名前は出しません。');
+  if (top) lines.push('あなたのアイデアを（お名前を出さずに）紹介してもよろしければ、このメールに返信して一言お知らせください。');
+  lines.push('');
+  lines.push('応募者コード：' + person.code);
+  lines.push('このメールアドレスは、応募の受付のお知らせ・入賞のご連絡・賞品のご案内のためだけに使います。', '');
+  lines.push('SDGsコンパス（専修大学の学生チーム）');
+  return { to: person.email, subject: AWARD_SUBJECT[person.award], body: lines.join('\n') };
 }
 
 /** 머리글의 이름 → 열 번호 */
